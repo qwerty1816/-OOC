@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🧸 포켓OOC
 // @namespace    local.crack.pocket-ooc
-// @version      0.1.0
+// @version      0.1.1
 // @description  랙시들만의 OOC 저장소 🧸💜
 // @updateURL    https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
 // @downloadURL  https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
@@ -110,7 +110,7 @@
   function boot(){
   if (document.getElementById('pocket-ooc-host')) return;
   const KEY = 'crack.pocket.ooc.v1', POS = KEY + '.pos', PREF=KEY+'.pref', SIZE=KEY+'.size';
-  const VERSION='0.1.0', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
+  const VERSION='0.1.1', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
   const ICON_SIZE=34, DEFAULT_SIZE={w:320,h:390};
   let panelSize={...DEFAULT_SIZE};try{const p=JSON.parse(localStorage.getItem(SIZE)||'null');if(p&&Number.isFinite(p.w)&&Number.isFinite(p.h)&&p.w>0&&p.h>0)panelSize={w:Math.min(8192,p.w),h:Math.min(8192,p.h)};}catch{}
   let prefs={float:true,tab:true};try{const p=JSON.parse(localStorage.getItem(PREF)||'null');if(p&&typeof p.float==='boolean'&&typeof p.tab==='boolean'&&(p.float||p.tab))prefs=p;}catch{}
@@ -1139,7 +1139,8 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       '자주 사용하는 OOC를 한곳에 모아 편리하게 관리하고 사용할 수 있는 개인용 보관함이에요.'
     ]);
     section('📥 OOC 보관하기',[
-      '단축어 허브에서 ⋯ → 포켓OOC에 담기를 눌러 보관해요.',
+      '단축어 허브 또는 내 단축어에서 ⋯ → 포켓OOC에 담기를 눌러 보관해요.',
+      '내 단축어는 원문을 별도로 복사해 보관해요. 크랙의 원래 단축어는 변경하지 않아요.',
       '직접 OOC를 만들거나 보관한 원문을 수정할 수 있어요.',
       '카테고리, 즐겨찾기, 검색, 정렬로 원하는 OOC를 찾을 수 있어요.'
     ]);
@@ -1149,7 +1150,7 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       '공용으로 저장해도 다른 랙시에게 공개되지 않아요.'
     ]);
     section('💬 OOC 사용하기',[
-      '원문을 그대로 담은 허브 단축어는 /단축어, 직접 만들거나 원문을 수정한 OOC는 분홍색 !단축어로 표시돼요.',
+      '원문을 그대로 담은 허브 단축어는 /단축어, 내 단축어에서 복사하거나 직접 만들거나 원문을 수정한 OOC는 분홍색 !단축어로 표시돼요.',
       '삽입 후 직접 전송해 주세요. 삽입만으로 답변을 생성하지 않아요.',
       '원문은 최대 2,000자까지 저장할 수 있어요. 목록과 삽입 알림에 원문 글자수를 표시해요.'
     ],'글자수는 공백·줄바꿈을 포함한 기존 원문 계산 기준이에요. 다른 문장과 지침이 포함된 최종 전송 글자수는 달라질 수 있어요.');
@@ -1256,8 +1257,11 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     const title=lines[0]||'';
     const description=lines[1]||'';
     const author=(lines[2]||'').split(/[·•]/)[0].trim();
-    const hint={at:Date.now(),title,description,author,sourceId:'',text:''};
-    if(!title)return hint;
+    const tab=action.closest(POP)?.querySelector('[role="tab"][aria-selected="true"],[role="tab"][data-state="active"]');
+    const nativeTab=(tab?.textContent||'').trim();
+    const hint={at:Date.now(),title,description,author,sourceId:'',text:'',nativeTab,ownHint:{title,description}};
+    // My shortcuts must be read from their own editable form, never a same-name hub record.
+    if(!title||nativeTab==='내 단축어')return hint;
     const candidates=new Map();
     for(let n=row,i=0;n&&i<3&&!n.matches(POP);n=n.parentElement,i++){
       for(const key of Object.keys(n)){
@@ -1359,7 +1363,79 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     if(storageOK&&state.some(x=>!x.room&&x.sourceId===item.sourceId))return 'saved';
     return 'blocked'; // no automatic close after a storage failure or an over-limit original
   }
+  // The native edit form is user-visible. Read only its current controls; never
+  // modify the form, its public checkbox, native storage, or press native Save.
+  function ownEditCandidates(){
+    const result=new Set();
+    const matches=d=>visible(d)&&!d.closest('[hidden],[aria-hidden="true"],[data-state="closed"]')&&
+      (d.textContent||'').includes('단축어 수정')&&
+      ['단축어 이름','설명','프롬프트 본문'].every(t=>(d.textContent||'').includes(t))&&
+      [...d.querySelectorAll('button,[role="button"]')].some(b=>visible(b)&&labelText(b.textContent)==='저장')&&
+      [...d.querySelectorAll('button,[role="button"]')].some(b=>visible(b)&&labelText(b.textContent)==='취소')&&
+      !!d.querySelector('textarea');
+    for(const d of document.querySelectorAll(dialogSel))if(matches(d))result.add(d);
+    for(const h of document.querySelectorAll('h1,h2,h3,h4,[role="heading"],div,span,p')){
+      if(h.children.length>2||labelText(h.textContent)!=='단축어 수정')continue;
+      for(let n=h,i=0;n&&n!==document.body&&i<10;i++,n=n.parentElement){
+        if(matches(n)){result.add(n);break;}
+      }
+    }
+    const all=[...result];return all.filter(d=>!all.some(other=>other!==d&&d.contains(other)));
+  }
+  function ownEditValues(dialog,source){
+    const inputs=[...dialog.querySelectorAll('input')].filter(x=>visible(x)&&['text','search'].includes(x.type));
+    const areas=[...dialog.querySelectorAll('textarea')].filter(visible);
+    if(inputs.length!==2||areas.length!==1)return null;
+    const name=inputs[0].value,desc=inputs[1].value,prompt=areas[0].value;
+    if(!norm(name)||norm(name)!==norm(source.title)||norm(desc)!==norm(source.description)||!prompt.trim())return null;
+    return {title:name.trim().replace(/^\/\s*/,''),description:desc,text:prompt};
+  }
+  function saveOwnCopy(item){
+    if(item.text.length>2000){toast('OOC 원문이 2,000자를 넘어 저장하지 않았어요.');return false;}
+    load();if(!storageOK){toast('포켓OOC 저장소를 읽지 못했어요.');return false;}
+    if(state.some(x=>!x.room&&!x.sourceId&&norm(x.title)===norm(item.title)&&x.text===item.text&&clean(x.description)===item.description)){
+      toast('이미 같은 원문이 포켓OOC에 담겨 있어요.');return true;
+    }
+    const data={id:uid(),...item,author:'',sourceId:'',nativeOriginal:null,room:'',category:'',favorite:false,scene:'inherit',created:Date.now(),updated:Date.now()};
+    if(!commit([...state,data]))return false;
+    toast('내 단축어를 포켓OOC에 담았어요.');if(currentRoot&&!editing)render();return true;
+  }
+  function pocketOwnImport(ui){
+    if(pendingPreview)return;
+    const source=ui.source.ownHint;
+    if(!source?.title){toast('선택한 단축어를 확인하지 못했어요.');return;}
+    const p={kind:'own',source,room:room(),before:new Set(ownEditCandidates()),requested:false,checking:false,at:Date.now()};
+    if(p.before.size){toast('기존 단축어 수정창을 먼저 닫아 주세요.');return;}
+    pendingPreview=p;toast('내 단축어 원문 확인 중…');
+    p.timer=setTimeout(()=>{
+      if(pendingPreview!==p||room()!==p.room)return;
+      const edit=ui.view;
+      if(!edit?.isConnected||edit.closest('[role="menu"]')!==ui.menu||edit.textContent.trim()!=='수정'){
+        stopPreview();toast('수정창을 열지 못했어요.');return;
+      }
+      p.requested=true;
+      p.observer=new MutationObserver(()=>{if(p.scanQueued)return;p.scanQueued=true;requestAnimationFrame(()=>{p.scanQueued=false;if(pendingPreview===p)checkPreview();});});
+      p.observer.observe(document.body||document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-state','value','aria-hidden']});
+      p.timeout=setTimeout(()=>checkPreview(true),8500);
+      try{edit.click();}catch{stopPreview();toast('수정창을 열지 못했어요.');return;}
+      checkPreview();
+    },120);
+  }
+  function checkOwnPreview(p,expired){
+    const dialogs=ownEditCandidates().filter(d=>!p.before.has(d));
+    if(dialogs.length===1){
+      const dialog=dialogs[0],item=ownEditValues(dialog,p.source);
+      if(item){
+        const cancel=[...dialog.querySelectorAll('button,[role="button"]')].filter(b=>visible(b)&&!b.disabled&&labelText(b.textContent)==='취소');
+        const saved=saveOwnCopy(item);stopPreview();
+        if(saved){if(cancel.length===1){try{cancel[0].click();}catch{toast('포켓OOC에 담았어요. 수정창은 직접 닫아 주세요.');}}else toast('포켓OOC에 담았어요. 수정창은 직접 닫아 주세요.');}
+        return;
+      }
+    }
+    if(expired||Date.now()-p.at>8500){stopPreview();toast('원문을 자동으로 확인하지 못했어요. 수정창이 열려 있다면 직접 닫아 주세요.');}
+  }
   function pocketImport(ui){
+    if(ui.kind==='own'){pocketOwnImport(ui);return;}
     const source=ui.source;
     if(pendingPreview)return;
     activeSelection=source;
@@ -1388,6 +1464,7 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     const p=pendingPreview;if(!p||!p.requested||p.checking)return;p.checking=true;
     try{
       if(p.room!==room()){stopPreview();return;}
+      if(p.kind==='own'){checkOwnPreview(p,expired);return;}
       const resolved=findRecord(p.source);
       if(!p.saved&&resolved){const result=saveVerified(resolved);if(result==='saved')p.saved=true;else if(result==='blocked'){stopPreview();return;}}
       const source=p.source.sourceId?p.source:findRecord(p.source,metadata)||resolved||p.source;
@@ -1458,9 +1535,14 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     for(const menu of document.querySelectorAll('[role="menu"][data-state="open"],[role="menu"]')){
       if(!visible(menu)||menu.getAttribute('data-state')==='closed'||importUI||!menuSource||Date.now()-menuSource.at>10000)continue;
       const opts=[...menu.querySelectorAll('[role="menuitem"],button')].filter(e=>e.closest('[role="menu"]')===menu);
-      const view=opts.find(e=>e.textContent.trim()==='프롬프트 보기'),report=opts.find(e=>e.textContent.trim()==='신고'),mine=opts.find(e=>e.textContent.trim()==='내 단축어에 담기');
-      if(!view||!mine||!report)continue;
-      const anchor=report.closest('[role="menuitem"]')||report;
+      const option=label=>opts.find(e=>e.textContent.trim()===label);
+      const hubView=option('프롬프트 보기'),report=option('신고'),mine=option('내 단축어에 담기');
+      const edit=option('수정'),pin=option('고정')||option('고정 해제')||option('고정해제'),remove=option('삭제');
+      const hub=!!(hubView&&mine&&report);
+      const own=menuSource.nativeTab==='내 단축어'&&!!(edit&&pin&&remove)&&!hubView&&!mine&&!report;
+      if(!hub&&!own)continue;
+      const kind=hub?'hub':'own',view=hub?hubView:edit,anchorItem=hub?report:remove;
+      const anchor=anchorItem.closest('[role="menuitem"]')||anchorItem;
       if(anchor.parentElement?.closest('[role="menuitem"],button'))continue;
       const triggerId=menu.getAttribute('aria-labelledby');if(triggerId&&menuSource.triggerId&&triggerId!==menuSource.triggerId)continue;
       const source={...menuSource};
@@ -1471,7 +1553,7 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
 
       // Reserve the gap and render the active button outside the native menu.
       anchor.before(slot);shadow.append(b);
-      importUI={menu,slot,button:b,source,view,room:room()};syncImportUI();break;
+      importUI={menu,slot,button:b,source,view,kind,room:room()};syncImportUI();break;
     }
     checkPreview();
   }
@@ -1656,9 +1738,8 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     finally{clearTimeout(timeout);updateBusy=false;paintUpdateUI();}
   }
   const RELEASE_NOTES=[
-    ['🧸 포켓OOC 정식 출시','공용·방별 OOC를 보관하고 카테고리와 즐겨찾기로 관리해요.'],
-    ['🎬 서사컨트롤러 연동','서컨 사용자는 삽입할 때 서사 제어 적용 여부를 선택할 수 있어요.'],
-    ['💬 편의 기능 개선','모바일 단축어 메뉴, 원문 글자수 표시와 이용안내를 추가하고 화면 겹침을 개선했어요.']
+    ['📥 내 단축어 보관 추가','내 단축어에서도 ⋯ → 포켓OOC에 담기를 사용할 수 있어요. 원래 단축어는 수정하거나 삭제하지 않아요.'],
+    ['🧸 기존 보관함 유지','허브 단축어와 직접 만든 OOC, 기존 설정은 그대로 유지돼요.']
   ];
   const updateSeenKey=KEY+'.release.seen.'+VERSION;
   let releaseSeen=false,releaseOverlay=null,releaseRoom='',releaseStart=Date.now();
