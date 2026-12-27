@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🧸 포켓OOC
 // @namespace    local.crack.pocket-ooc
-// @version      0.1.1
+// @version      0.1.2
 // @description  랙시들만의 OOC 저장소 🧸💜
 // @updateURL    https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
 // @downloadURL  https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
@@ -110,7 +110,7 @@
   function boot(){
   if (document.getElementById('pocket-ooc-host')) return;
   const KEY = 'crack.pocket.ooc.v1', POS = KEY + '.pos', PREF=KEY+'.pref', SIZE=KEY+'.size';
-  const VERSION='0.1.1', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
+  const VERSION='0.1.2', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
   const ICON_SIZE=34, DEFAULT_SIZE={w:320,h:390};
   let panelSize={...DEFAULT_SIZE};try{const p=JSON.parse(localStorage.getItem(SIZE)||'null');if(p&&Number.isFinite(p.w)&&Number.isFinite(p.h)&&p.w>0&&p.h>0)panelSize={w:Math.min(8192,p.w),h:Math.min(8192,p.h)};}catch{}
   let prefs={float:true,tab:true};try{const p=JSON.parse(localStorage.getItem(PREF)||'null');if(p&&typeof p.float==='boolean'&&typeof p.tab==='boolean'&&(p.float||p.tab))prefs=p;}catch{}
@@ -193,7 +193,8 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
 .guide-section p{margin:4px 0;color:#603947;font-size:12px;line-height:1.55;overflow-wrap:anywhere}
 .guide-credit{margin:3px 0 6px;text-align:center;font-size:12px;color:#98687a}
 .guide-section .guide-note{font-size:11px;color:#98687a;background:#fff3f7;border-radius:8px;padding:7px;margin-top:7px}
-.compact-desc{font-size:11px;color:#986e7d;line-height:1.3;margin:2px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.compact-desc{font-size:11px;color:#986e7d;line-height:1.35;margin:2px 0 0;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;white-space:normal}
+.compact-meta{font-size:10px;color:#986e7d;line-height:1.25;margin:2px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .compact-line button{flex:none;padding:3px 7px;border-radius:7px;min-height:31px;font-size:12px}.compact-line .compact-heart,.compact-line .compact-more{background:transparent;border:0;padding:4px;min-width:27px;font-size:16px}
 .compact-details{padding:4px 0 2px}.compact-details .desc{margin:2px 0 5px;font-size:11px}.compact-details .preview{margin:5px 0;max-height:125px}.compact .empty{padding:13px 5px}.compact .status{padding:3px 7px;font-size:11px}
 
@@ -208,7 +209,7 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
 .panel.editor input,.panel.editor select,.panel.editor textarea{font-size:16px;line-height:1.4;padding:7px 9px;margin-top:3px;scroll-margin:8px}
 .panel.editor textarea{display:block;height:var(--edit-text-height,230px);min-height:100px;max-height:none;resize:vertical;overscroll-behavior:contain}
 .panel.editor .count{margin-top:-4px;margin-bottom:7px}
-.editor-options{border:1px solid #efd6df;border-radius:10px;padding:7px 9px;background:#fffafd}
+.editor-options{border:1px solid #efd6df;border-radius:10px;padding:7px 9px;background:#fffafd;margin:8px 0}.panel.editor .editor-desc-hint{font-size:11px;margin:-4px 0 6px;color:#98687a}
 .editor-options summary{font-size:12px;color:#8b6170;cursor:pointer;padding:3px 0;touch-action:manipulation}
 .panel.editor .foot{flex:0 0 auto;margin:0;padding:8px 12px;background:#f9e4eb;border-top:1px solid #efd0dc}
 .panel.editor .foot button{min-height:36px;padding:5px 10px}
@@ -255,6 +256,22 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
 .float-tools .category-block{margin:2px 0 0}.float-tools .category-strip{padding:3px 0}
 .float-tools .category-strip button{font-size:11px;min-height:26px;padding:4px 8px}
 .float-tools .compact-drawer{border:0;padding:4px 0 1px}
+.compact-drawer .filter-sheet{background:#fff0f5;border:1px solid #efd0dc;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:5px;min-width:0}
+.filter-sheet .compact-selects{margin:0}.filter-sheet .compact-scopes{flex-wrap:nowrap}
+.filter-sheet .compact-scopes button{flex:1;min-width:0;white-space:nowrap}
+.filter-sheet .filter-divider{height:1px;background:#efd6df;margin:0}
+.filter-category-row{display:flex;align-items:center;gap:5px;min-width:0}
+.filter-category-fixed{display:flex;align-items:center;flex:none;gap:4px;white-space:nowrap}
+.filter-category-row .category-strip{flex:1;min-width:0;padding:2px 0}
+.filter-category-fixed button,.filter-category-row .category-strip button{font-size:11px;line-height:1.2;min-height:29px;padding:4px 7px;border-radius:15px;white-space:nowrap}
+.filter-category-row .category-strip button{max-width:180px}
+.filter-icon-button{position:relative;display:grid;place-items:center;min-width:32px;flex:none}
+.filter-icon{display:grid;gap:4px;width:16px;color:inherit;pointer-events:none}
+.filter-icon i{height:1.5px;width:16px;background:currentColor;display:block;position:relative;border-radius:3px}
+.filter-icon i:after{content:"";position:absolute;top:50%;left:3px;transform:translateY(-50%);width:5px;height:5px;border-radius:50%;background:currentColor}
+.filter-icon i:nth-child(2):after{left:10px}
+.filter-icon-button[data-filter-active="true"]:after{content:"";position:absolute;right:3px;top:3px;width:5px;height:5px;border-radius:50%;background:#fff;border:1px solid #b46383}
+
 .panel.float-list .body{flex:1 1 0;min-height:0;padding:3px 9px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .panel.float-list .compact-card{padding:4px 1px}
 .panel.float-list .compact-line{min-height:36px;gap:5px}
@@ -341,7 +358,7 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     const margin=v.w<=480?8:16;
     const w=Math.max(1,Math.min(560,Math.floor(v.w-2*margin)));
     const h=Math.max(1,Math.min(670,Math.floor(v.h-2*margin)));
-    return {w,h,x:v.x+(v.w-w)/2,y:v.y+(v.h-h)/2,textHeight:Math.max(100,Math.min(340,h-195))};
+    return {w,h,x:v.x+(v.w-w)/2,y:v.y+(v.h-h)/2,textHeight:Math.max(100,Math.min(340,h-315))};
   }
   function applyPanelSize(){
     const p=currentRoot?.querySelector('.panel:not(.inline)');if(!p)return;
@@ -946,11 +963,25 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     if(active)requestAnimationFrame(()=>{if(!strip.isConnected)return;const a=active.getBoundingClientRect(),r=strip.getBoundingClientRect();if(a.right>r.right)strip.scrollLeft+=a.right-r.right+4;});
     return {strip,select};
   }
-  function categoryBlock(){
-    const values=categories();if(!values.length)return null;
-    const block=el('div',undefined,'category-block');
-    block.append(categoryStrip(values,category,v=>{category=v;compactOpenId=null;render();}).strip);
-    return block;
+  function filterCategoryRow(){
+    const row=el('div',undefined,'filter-category-row'),fixed=el('div',undefined,'filter-category-fixed');
+    row.setAttribute('role','group');row.setAttribute('aria-label','카테고리 및 즐겨찾기');
+    const all=compactControl('전체','모든 카테고리',()=>{category='';compactOpenId=null;render();},!category?'active':'');
+    all.setAttribute('aria-pressed',String(!category));
+    const heart=compactControl('♥ 즐겨찾기',favorite?'즐겨찾기 필터 해제':'즐겨찾기만 보기',()=>{favorite=!favorite;compactOpenId=null;render();},favorite?'active':'fav');
+    heart.setAttribute('aria-pressed',String(favorite));fixed.append(all,heart);row.append(fixed);
+    const values=categories();
+    if(values.length){
+      const strip=el('div',undefined,'category-strip');strip.setAttribute('role','group');strip.setAttribute('aria-label','내 카테고리');
+      let selected=null;
+      for(const value of values){
+        const b=btn(value,()=>{category=value;compactOpenId=null;render();},category===value?'active':'');
+        b.title=value;b.setAttribute('aria-pressed',String(category===value));strip.append(b);if(category===value)selected=b;
+      }
+      row.append(strip);
+      if(selected)requestAnimationFrame(()=>{if(!strip.isConnected)return;const a=selected.getBoundingClientRect(),r=strip.getBoundingClientRect();if(a.right>r.right)strip.scrollLeft+=a.right-r.right+4;});
+    }
+    return row;
   }
   function roseChoice(label,choices,selected,onPick){
     const box=el('div',undefined,'rose-choice'),options=el('div',undefined,'rose-options');options.hidden=true;
@@ -969,7 +1000,7 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     refresh();return box;
   }
   const sortChoices=[['recent','최근 수정순'],['name','이름순'],['old','오래된순']];
-  function sortControl(){return roseChoice('정렬',sortChoices,sort,v=>{sort=v;render();});}
+  function sortControl(){return roseChoice('정렬',sortChoices,sort,v=>{sort=v;compactOpenId=null;render();});}
   function pinkGear(button){
     button.classList.add('rose-gear');button.textContent='';
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -1010,29 +1041,36 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
   function compactControl(text,caption,fn,cls){
     const b=btn(text,fn,cls);b.title=caption;b.setAttribute('aria-label',caption);return b;
   }
+  function makeFilterDrawer(){
+    const drawer=el('div',undefined,'compact-drawer');drawer.hidden=!compactFiltersOpen;
+    const sheet=el('div',undefined,'filter-sheet');
+    const scopes=el('div',undefined,'row compact-scopes');scopes.setAttribute('role','group');scopes.setAttribute('aria-label','저장 범위');
+    for(const [v,label] of [['all','전체'],['global','공용'],['room','이 방']]){
+      const b=btn(label,()=>{scope=v;compactOpenId=null;render();},scope===v?'active':'');b.setAttribute('aria-pressed',String(scope===v));scopes.append(b);
+    }
+    const sortRow=el('div',undefined,'row compact-selects');sortRow.append(sortControl());
+    sheet.append(scopes,el('div',undefined,'filter-divider'),filterCategoryRow(),el('div',undefined,'filter-divider'),sortRow);drawer.append(sheet);
+    const hasFilter=()=>scope!=='all'||!!category||favorite||sort!=='recent';
+    const button=compactControl('','필터 및 정렬',()=>{
+      compactFiltersOpen=!compactFiltersOpen;
+      drawer.hidden=!compactFiltersOpen;refresh();
+    },'filter-icon-button');
+    const icon=el('span',undefined,'filter-icon');icon.setAttribute('aria-hidden','true');icon.append(el('i'),el('i'),el('i'));button.append(icon);
+    function refresh(){button.setAttribute('aria-expanded',String(compactFiltersOpen));button.classList.toggle('active',compactFiltersOpen||hasFilter());button.dataset.filterActive=String(hasFilter());}
+    refresh();return {drawer,button};
+  }
   function renderCompact(panel,head,body){
     // The native tab already identifies PocketOOC, so the list view needs
     // no duplicate heading or tall management toolbar.
     panel.classList.add('compact');head.replaceChildren();
     const searchBox=el('input',undefined,'compact-search');searchBox.type='search';searchBox.placeholder='OOC 검색';searchBox.value=search;searchBox.setAttribute('aria-label','OOC 검색');
-    const drawer=el('div',undefined,'compact-drawer');drawer.hidden=!compactFiltersOpen;
-    const hasFilter=()=>scope!=='all'||!!category||favorite||sort!=='recent';
-    const filterButton=compactControl('필터','필터 및 정렬',()=>{
-      compactFiltersOpen=!compactFiltersOpen;drawer.hidden=!compactFiltersOpen;filterButton.setAttribute('aria-expanded',String(compactFiltersOpen));filterButton.classList.toggle('active',compactFiltersOpen||hasFilter());
-    },compactFiltersOpen||hasFilter()?'active':'');
-    filterButton.setAttribute('aria-expanded',String(compactFiltersOpen));
+    const {drawer,button:filterButton}=makeFilterDrawer();
     const settingsButton=pinkGear(compactControl('','설정',()=>{
       panel.classList.remove('compact');
       head.replaceChildren(el('strong','🧸 포켓OOC'),el('small',VERSION),btn('닫기',close));
       showSettings(body);
     }));
     head.append(searchBox,filterButton,compactControl('+','OOC 만들기',()=>startEdit(),'primary'),settingsButton,compactControl('×','닫기',close));
-    const scopes=el('div',undefined,'row compact-scopes');
-    for(const [v,label] of [['all','전체'],['global','공용'],['room','이 방']])scopes.append(btn(label,()=>{scope=v;render();},scope===v?'active':''));
-    const filterRow=el('div',undefined,'row compact-selects');
-    filterRow.append(sortControl(),compactControl('♥','즐겨찾기만 보기',()=>{favorite=!favorite;render();},favorite?'active':'fav'));
-    drawer.append(scopes,filterRow);
-    const cats=categoryBlock();if(cats)body.append(cats);
     body.append(drawer);
     const list=el('div',undefined,'compact-list');body.append(list);
     searchBox.oninput=()=>{search=searchBox.value;compactOpenId=null;body.scrollTop=0;drawCompactRows(list);};drawCompactRows(list);
@@ -1046,8 +1084,10 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       const titleRow=el('div',undefined,'compact-title-row'),length=el('span',countLabel(x),'compact-length');
       length.title='OOC 원문 글자수 (공백·줄바꿈 포함)';length.setAttribute('aria-label','원문 '+countLabel(x));
       titleRow.append(title,length);main.append(titleRow);
-      const desc=[x.category,x.description].filter(Boolean).join(' · ')||[x.room?'이 방':'공용',x.author?'원작자 '+x.author:null].filter(Boolean).join(' · ');
+      const desc=clean(x.description).trim();
       if(desc){const p=el('p',desc,'compact-desc');p.title=desc;main.append(p);}
+      const info=[x.category,x.room?'이 방':'공용',!desc&&x.author?'원작자 '+x.author:null].filter(Boolean).join(' · ');
+      if(x.category||!desc){const p=el('p',info,'compact-meta');p.title=info;main.append(p);}
       const details=el('div',undefined,'compact-details');details.hidden=compactOpenId!==x.id;
       const meta=el('p',[x.room?'이 방':'공용',x.category,x.author?'원작자 '+x.author:null].filter(Boolean).join(' · '),'desc');
       const preview=el('div',undefined,'preview');preview.hidden=true;
@@ -1074,19 +1114,9 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     const tools=el('div',undefined,'float-tools'),row=el('div',undefined,'float-search-row');
     panel.insertBefore(tools,body);tools.append(row);
     const searchBox=el('input',undefined,'compact-search');searchBox.type='search';searchBox.placeholder='OOC 검색';searchBox.value=search;searchBox.setAttribute('aria-label','OOC 검색');
-    const drawer=el('div',undefined,'compact-drawer');drawer.hidden=!compactFiltersOpen;
-    const hasFilter=()=>scope!=='all'||!!category||favorite||sort!=='recent';
-    const filterButton=compactControl('필터','필터 및 정렬',()=>{
-      compactFiltersOpen=!compactFiltersOpen;drawer.hidden=!compactFiltersOpen;filterButton.setAttribute('aria-expanded',String(compactFiltersOpen));filterButton.classList.toggle('active',compactFiltersOpen||hasFilter());
-    },compactFiltersOpen||hasFilter()?'active':'');
-    filterButton.setAttribute('aria-expanded',String(compactFiltersOpen));
+    const {drawer,button:filterButton}=makeFilterDrawer();
     row.append(searchBox,filterButton,compactControl('+','OOC 만들기',()=>startEdit(),'primary'));
-    const cats=categoryBlock();if(cats)tools.append(cats);
-    const scopes=el('div',undefined,'row compact-scopes');
-    for(const [v,label] of [['all','전체'],['global','공용'],['room','이 방']])scopes.append(btn(label,()=>{scope=v;render();},scope===v?'active':''));
-    const filterRow=el('div',undefined,'row compact-selects');
-    filterRow.append(sortControl(),compactControl('♥','즐겨찾기만 보기',()=>{favorite=!favorite;render();},favorite?'active':'fav'));
-    drawer.append(scopes,filterRow);tools.append(drawer);
+    tools.append(drawer);
     const list=el('div',undefined,'compact-list');body.append(list);
     searchBox.oninput=()=>{search=searchBox.value;compactOpenId=null;body.scrollTop=0;drawCompactRows(list);};
     drawCompactRows(list);
@@ -1142,7 +1172,8 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       '단축어 허브 또는 내 단축어에서 ⋯ → 포켓OOC에 담기를 눌러 보관해요.',
       '내 단축어는 원문을 별도로 복사해 보관해요. 크랙의 원래 단축어는 변경하지 않아요.',
       '직접 OOC를 만들거나 보관한 원문을 수정할 수 있어요.',
-      '카테고리, 즐겨찾기, 검색, 정렬로 원하는 OOC를 찾을 수 있어요.'
+      '설명은 OOC 목록의 이름 아래에 표시돼요. 카테고리는 만들기·수정 화면에서 직접 추가할 수 있어요.',
+      '필터 아이콘을 눌러 저장 범위, 카테고리, 즐겨찾기와 정렬을 선택해요. 카테고리와 즐겨찾기를 함께 선택할 수 있어요.'
     ]);
     section('📂 저장 범위',[
       '공용 · 내 모든 채팅방에서 사용',
@@ -1188,13 +1219,15 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       input.value=item[key];input.addEventListener('input',()=>{item[key]=input.value;if(key==='text')count.textContent=item.text.length+' / 2,000자';});
       l.append(input);parent.append(l);return input;
     }
-    field(body,'이름','title');field(body,'OOC 원문','text',true);body.append(count);
-    const options=el('details',undefined,'editor-options');options.append(el('summary','설명·카테고리·저장 설정'));body.append(options);
-    field(options,'설명','description');
+    field(body,'이름','title').placeholder='OOC 이름';
+    field(body,'설명','description').placeholder='어떤 OOC인지 간단히 적어주세요.';
+    body.append(el('p','작성한 설명은 OOC 목록에 표시돼요. (선택 사항)','editor-desc-hint'));
+    const options=el('details',undefined,'editor-options');options.open=false;options.append(el('summary','카테고리 · 저장 설정'));body.append(options);
     const catInput=field(options,'카테고리','category');catInput.placeholder='새 카테고리 이름';
     const reuse=categories();if(reuse.length){const chips=categoryStrip(reuse,item.category,v=>{item.category=v;catInput.value=v;},'분류 없음');options.append(chips.strip);catInput.addEventListener('input',()=>chips.select(catInput.value));}
     if(item.author||item.sourceId)options.append(el('p',[item.author?'원작자 '+item.author:'',item.sourceId?'원본 ID '+item.sourceId:''].filter(Boolean).join(' · '),'hint'));
     const l=el('div','저장 범위','field');l.append(roseChoice('저장 범위',[['','공용'],[room(),'현재 채팅방',!room()]],item.room,v=>item.room=v));options.append(l);
+    field(body,'OOC 원문','text',true).placeholder='OOC 내용을 입력해 주세요.';body.append(count);
     f.append(btn('취소',finishEdit),btn('저장',()=>{if(!item.title.trim()||!item.text.trim()){notice('이름과 원문을 입력해 주세요.');return;}if(item.text.length>2000){notice('2,000자 이내로 입력해 주세요. 원문을 자동으로 자르지 않아요.');return;}if(item.room&&item.room!==room()){notice('채팅방이 변경됐어요.');return;}load();const previous=state.find(x=>x.id===item.id);const next={...item,title:item.title.trim(),category:clean(item.category).trim(),updated:Date.now()};if(commit([...state.filter(x=>x.id!==next.id),next])){syncEditedDraft(previous,next);if(category&&category!==next.category)category=next.category;finishEdit();queueChatColor(true);}},'primary'));
     if(!storageOK)notice('저장소 읽기 실패: 기존 데이터 보호를 위해 저장을 중단했어요.');
     applyPanelSize();attachRoseScroll(panel,body);
@@ -1738,8 +1771,8 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     finally{clearTimeout(timeout);updateBusy=false;paintUpdateUI();}
   }
   const RELEASE_NOTES=[
-    ['📥 내 단축어 보관 추가','내 단축어에서도 ⋯ → 포켓OOC에 담기를 사용할 수 있어요. 원래 단축어는 수정하거나 삭제하지 않아요.'],
-    ['🧸 기존 보관함 유지','허브 단축어와 직접 만든 OOC, 기존 설정은 그대로 유지돼요.']
+    ['📝 OOC 편집 화면 개선','이름과 설명을 위에 표시하고 카테고리·저장 설정을 접어 더 쉽게 사용할 수 있어요.'],
+    ['🩷 필터 개선','전체와 즐겨찾기를 고정하고, 직접 추가한 카테고리와 함께 필터링할 수 있어요. 기존 보관함은 그대로 유지돼요.']
   ];
   const updateSeenKey=KEY+'.release.seen.'+VERSION;
   let releaseSeen=false,releaseOverlay=null,releaseRoom='',releaseStart=Date.now();
