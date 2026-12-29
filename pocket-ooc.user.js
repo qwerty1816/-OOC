@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🧸 포켓OOC
 // @namespace    local.crack.pocket-ooc
-// @version      0.1.3
+// @version      0.1.4
 // @description  랙시들만의 OOC 저장소 🧸💜
 // @updateURL    https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
 // @downloadURL  https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
@@ -110,7 +110,7 @@
   function boot(){
   if (document.getElementById('pocket-ooc-host')) return;
   const KEY = 'crack.pocket.ooc.v1', POS = KEY + '.pos', PREF=KEY+'.pref', SIZE=KEY+'.size';
-  const VERSION='0.1.3', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
+  const VERSION='0.1.4', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
   const ICON_SIZE=34, DEFAULT_SIZE={w:320,h:390};
   let panelSize={...DEFAULT_SIZE};try{const p=JSON.parse(localStorage.getItem(SIZE)||'null');if(p&&Number.isFinite(p.w)&&Number.isFinite(p.h)&&p.w>0&&p.h>0)panelSize={w:Math.min(8192,p.w),h:Math.min(8192,p.h)};}catch{}
   let prefs={float:true,tab:true};try{const p=JSON.parse(localStorage.getItem(PREF)||'null');if(p&&typeof p.float==='boolean'&&typeof p.tab==='boolean'&&(p.float||p.tab))prefs=p;}catch{}
@@ -131,7 +131,7 @@
   const el = (tag, text, cls) => { const e=document.createElement(tag); if(text!==undefined)e.textContent=text; if(cls)e.className=cls; return e; };
   const btn = (text, cb, cls) => {const b=el('button',text,cls);b.type='button';b.addEventListener('click',cb);return b;};
   let pendingPreview=null, hiddenNative=[], editReturn=null, scrollCleanup=null;
-  let inlinePopup=null,inlineTabs=null,inlineChain=[],inlineScrolls=[];
+  let inlinePopup=null,inlineTabs=null,inlineChain=[],inlineFitKey='';
   let storageOK=true, state=[], scope='all', search='', category='', favorite=false, sort='recent', editing=null, currentRoot=null, mode='float', lastRoom=room(), menuSource=null;
   function load(){
     try{const raw=localStorage.getItem(KEY);const data=raw===null?[]:JSON.parse(raw);if(!Array.isArray(data))throw Error();state=data;storageOK=true;}
@@ -290,14 +290,6 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
   const tabStyle=el('style', '[data-pocket-ooc-tab]{background:transparent!important;border:0!important;border-bottom:2px solid transparent!important;border-radius:0!important;box-shadow:none!important;cursor:pointer;white-space:nowrap;flex:none;}[data-pocket-ooc-tab][aria-pressed="true"]{border-bottom-color:currentColor!important;font-weight:600!important;}[data-pocket-ooc-tab]:hover,[data-pocket-ooc-tab]:focus-visible{background:transparent!important;text-decoration:underline;text-underline-offset:3px;}');
   (document.head||document.documentElement).append(tabStyle);
   const fitStyle=el('style',`
-    [data-slash-command-suggestion-popup][data-pocket-viewport-fit]{
-      box-sizing:border-box!important;
-      min-height:0!important;
-      max-height:var(--pocket-shortcut-max-height)!important;
-      overflow-y:auto!important;
-      overscroll-behavior-y:contain;
-    }
-    [data-slash-command-suggestion-popup][data-pocket-viewport-fit] [role='tablist']{flex-shrink:0!important;}
     /* The native outer popup must never scroll the Pocket header out of view.
        Only the pink list scrolls while the Pocket tab is active. */
     [data-slash-command-suggestion-popup][data-pocket-inline-open],
@@ -306,6 +298,9 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       display:flex!important;flex-direction:column!important;min-height:0!important;
       height:auto!important;overflow:hidden!important;overflow:clip!important;box-sizing:border-box!important;
       overscroll-behavior:contain;
+    }
+    [data-slash-command-suggestion-popup][data-pocket-inline-open]{
+      max-height:var(--pocket-shortcut-max-height,50dvh)!important;
     }
     [data-slash-command-suggestion-popup][data-pocket-inline-open] [data-pocket-inline-chain]{
       flex:0 1 auto!important;max-height:100%!important;
@@ -317,16 +312,13 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       flex:0 0 auto!important;min-height:0!important;overflow-x:auto!important;
     }
     [data-slash-command-suggestion-popup][data-pocket-inline-open] [data-pocket-inline-hidden]{display:none!important;}
-    [data-slash-command-suggestion-popup][data-pocket-viewport-shift]{
-      translate:0 var(--pocket-shortcut-shift)!important;
-    }
   `);
   (document.head||document.documentElement).append(fitStyle);
 
   function styleTab(tab,tabs){
     const native=[...tabs.querySelectorAll('[role="tab"]')];const reference=native.find(t=>t.getAttribute('aria-selected')!=='true')||native[0];
     if(!reference)return;const st=getComputedStyle(reference);
-    tab.style.color=st.color;tab.style.fontFamily=st.fontFamily;tab.style.fontSize=st.fontSize;tab.style.lineHeight=st.lineHeight;tab.style.padding=st.padding;tab.style.margin=st.margin;
+    for(const k of ['color','fontFamily','fontSize','lineHeight','padding','margin'])if(tab.style[k]!==st[k])tab.style[k]=st[k];
   }
 
   function toggleLauncher(){if(launcherBlocked||!room()||!prefs.float)return;if(currentRoot&&mode==='float')close();else open('float');}
@@ -395,7 +387,6 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
   function resetInlineScroll(){
     for(const n of inlineChain)if(n.scrollTop!==0)n.scrollTop=0;
   }
-  function inlineScrollGuard(e){if(inlineChain.includes(e.target)&&e.target.scrollTop!==0)e.target.scrollTop=0;}
   function syncInlineLayout(){
     if(!inlinePopup||!inlineTabs||!inlinePopup.contains(inlineTabs))return false;
     let child=inlineTabs;
@@ -405,13 +396,13 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       }
       child=parent;
     }
-    resetInlineScroll();return true;
+    return true;
   }
   function installInlineLayout(pop,tabs,box){
     if(!pop.contains(tabs))return false;
     inlinePopup=pop;inlineTabs=tabs;
     for(let n=tabs.parentElement;n;n=n.parentElement){
-      inlineChain.push(n);inlineScrolls.push([n,n.scrollTop]);
+      inlineChain.push(n);
       if(n===pop)break;
       n.setAttribute('data-pocket-inline-chain','');
     }
@@ -419,18 +410,16 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     // Before adding our host, hide just the native siblings, including the
     // native footer. Other tabs are restored when Pocket closes.
     syncInlineLayout();tabs.after(box);resetInlineScroll();
-    pop.addEventListener('scroll',inlineScrollGuard,{capture:true,passive:true});
     return true;
   }
   function close(){
     const wasOpen=!!currentRoot||!!inlinePopup;
     scrollCleanup?.();scrollCleanup=null;
     if(currentRoot){currentRoot.host.remove();currentRoot=null;}
-    if(inlinePopup){inlinePopup.removeEventListener('scroll',inlineScrollGuard,true);inlinePopup.removeAttribute('data-pocket-inline-open');clearShortcutFit(inlinePopup);}
+    if(inlinePopup){inlinePopup.removeAttribute('data-pocket-inline-open');clearShortcutFit(inlinePopup);}
     for(const n of hiddenNative)n.removeAttribute('data-pocket-inline-hidden');
     for(const n of inlineChain)n.removeAttribute('data-pocket-inline-chain');
-    for(const [n,top] of inlineScrolls)if(n.isConnected)n.scrollTop=top;
-    hiddenNative=[];inlineChain=[];inlineScrolls=[];inlinePopup=null;inlineTabs=null;
+    hiddenNative=[];inlineChain=[];inlineFitKey='';inlinePopup=null;inlineTabs=null;
     editing=null;editReturn=null;
     for(const t of document.querySelectorAll('[data-pocket-ooc-tab][aria-pressed="true"]'))t.setAttribute('aria-pressed','false');
     if(wasOpen){notifySceneMenu();queueShortcutFit();}
@@ -450,62 +439,32 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
   function composerShell(e){
     return e?.closest('form')||e?.closest('div.flex.flex-col.rounded-lg.border,div.rounded-lg.border.bg-background')||e;
   }
-  function shortcutFitHeight(v,anchorTop){
-    return Math.max(1,Math.floor(Math.min(v.h-12,anchorTop-v.y-8)));
-  }
-  function inlinePanelLimit(cap,tabsHeight){return Math.max(1,Math.floor(cap-tabsHeight-8));}
-  // Cap only a clipped shortcut menu in the small visual viewport (always cap the inline Pocket tab).
-  // Native anchoring, tabs/rows, colors and selection logic stay intact.
+  // Native tabs remain in their original layout. The Pocket tab is the
+  // only view we size. A viewport snapshot never depends on popup geometry.
   let shortcutFitRAF=0;
-  const observedPopups=new Set();
-  const shortcutResizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(queueShortcutFit):null;
   function clearShortcutFit(pop){
-    pop.removeAttribute('data-pocket-viewport-fit');
-    pop.removeAttribute('data-pocket-viewport-shift');
     pop.style.removeProperty('--pocket-shortcut-max-height');
-    pop.style.removeProperty('--pocket-shortcut-shift');
   }
   function fitShortcutPopups(){
-    const v=viewport(),e=composer(),shell=composerShell(e),sr=shell?.getBoundingClientRect();
-    const active=new Set([...document.querySelectorAll(POP)].filter(x=>visible(x)&&x.getAttribute('data-state')!=='closed'));
-    for(const pop of observedPopups)if(!active.has(pop)){clearShortcutFit(pop);shortcutResizeObserver?.unobserve(pop);observedPopups.delete(pop);}
-    for(const pop of active){
-      if(!observedPopups.has(pop)){observedPopups.add(pop);shortcutResizeObserver?.observe(pop);}
-      const r=pop.getBoundingClientRect(),mobile=v.w<=820&&(v.h<700||v.h<innerHeight-70);
-      // The lower edge is anchored above the message composer. If there
-      // is no verified anchor, fall back to the visible bottom edge.
-      const anchor=sr&&r.top<sr.top&&sr.top>v.y+40&&sr.top<v.y+v.h?sr.top-4:v.y+v.h-6;
-      const cap=shortcutFitHeight(v,anchor);
-      const fitted=pop.hasAttribute('data-pocket-viewport-fit');
-      const inline=pop===inlinePopup&&mode==='inline'&&currentRoot?.host.isConnected;
-      if(inline){
-        if(!syncInlineLayout()){close();continue;}
-        const tabHeight=Math.ceil(inlineTabs.getBoundingClientRect().height);
-        const limit=inlinePanelLimit(cap,tabHeight)+'px';
-        const hostStyle=currentRoot.host.style;
-        if(hostStyle.getPropertyValue('--pocket-inline-panel-limit')!==limit)hostStyle.setProperty('--pocket-inline-panel-limit',limit);
-      }else if(!room()||!mobile||cap<48||(!fitted&&r.top>=v.y+6&&r.bottom<=v.y+v.h-4&&r.height<=cap+1)){if(fitted)clearShortcutFit(pop);continue;}
-      const value=cap+'px';
-      if(pop.style.getPropertyValue('--pocket-shortcut-max-height')!==value)pop.style.setProperty('--pocket-shortcut-max-height',value);
-      if(!fitted)pop.setAttribute('data-pocket-viewport-fit','');
-      // In a native top-anchored popup a height cap alone may not relocate
-      // its top. Apply a separate, bounded offset only if it still fits.
-      const rr=pop.getBoundingClientRect(),old=Number.parseFloat(pop.style.getPropertyValue('--pocket-shortcut-shift'))||0;
-      const baseTop=rr.top-old,baseBottom=rr.bottom-old;
-      const needed=Math.max(0,v.y+6-baseTop),available=Math.max(0,anchor-baseBottom);
-      const shift=Math.min(needed,available);
-      if(shift>0&&(pop.hasAttribute('data-pocket-viewport-shift')||['none',''].includes(getComputedStyle(pop).translate))){
-        const offset=shift+'px';if(pop.style.getPropertyValue('--pocket-shortcut-shift')!==offset)pop.style.setProperty('--pocket-shortcut-shift',offset);
-        pop.setAttribute('data-pocket-viewport-shift','');
-      }else if(pop.hasAttribute('data-pocket-viewport-shift')){
-        pop.removeAttribute('data-pocket-viewport-shift');pop.style.removeProperty('--pocket-shortcut-shift');
-      }
-    }
+    if(mode!=='inline'||!inlinePopup||!currentRoot?.host.isConnected)return;
+    if(!inlinePopup.contains(inlineTabs)||!visible(inlinePopup)||inlinePopup.getAttribute('data-state')==='closed'){close();return;}
+    if(!syncInlineLayout()){close();return;}
+    const v=viewport(),key=Math.round(v.w)+':'+Math.round(v.h);
+    if(key===inlineFitKey)return;
+    inlineFitKey=key;
+    // Use a stable viewport-relative height. Native popup positioning is
+    // owned by Crack, not the Pocket script. No translate or scroll writes.
+    const tabHeight=Math.ceil(inlineTabs.getBoundingClientRect().height);
+    const e=composer(),shell=composerShell(e),anchor=(shell?.contains(inlinePopup)?e:shell)?.getBoundingClientRect();
+    const available=anchor&&anchor.top>v.y+tabHeight+56&&anchor.top<v.y+v.h?Math.floor(anchor.top-v.y-12):Math.floor(v.h-12);
+    const cap=Math.max(1,Math.min(available,Math.max(tabHeight+56,Math.floor(v.h*.48))));
+    const limit=Math.max(1,cap-tabHeight-8)+'px',value=cap+'px';
+    if(inlinePopup.style.getPropertyValue('--pocket-shortcut-max-height')!==value)inlinePopup.style.setProperty('--pocket-shortcut-max-height',value);
+    if(currentRoot.host.style.getPropertyValue('--pocket-inline-panel-limit')!==limit)currentRoot.host.style.setProperty('--pocket-inline-panel-limit',limit);
   }
-  function queueShortcutFit(){if(shortcutFitRAF)return;shortcutFitRAF=requestAnimationFrame(()=>{shortcutFitRAF=0;fitShortcutPopups();});}
+  function queueShortcutFit(){if(shortcutFitRAF||!inlinePopup||mode!=='inline')return;shortcutFitRAF=requestAnimationFrame(()=>{shortcutFitRAF=0;fitShortcutPopups();});}
   window.addEventListener('resize',queueShortcutFit,{passive:true});
   window.visualViewport?.addEventListener('resize',queueShortcutFit,{passive:true});
-  window.visualViewport?.addEventListener('scroll',queueShortcutFit,{passive:true});
   let restoreComposerToken=0;
   // If the next physical interaction is elsewhere, do not pull the page
   // back to the editor after the user starts reading, editing or sending.
@@ -519,7 +478,7 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     try{if(typeof editor.editor?.view?.focus==='function')editor.editor.view.focus();else editor.focus({preventScroll:true});}catch{}
     const token=++restoreComposerToken;
     const reveal=()=>{
-      if(token!==restoreComposerToken||room()!==r||!editor.isConnected||currentRoot)return;
+      if(token!==restoreComposerToken||room()!==r||!editor.isConnected||currentRoot||[...document.querySelectorAll(POP)].some(n=>visible(n)&&n.getAttribute('data-state')!=='closed'))return;
       const focused=document.activeElement;if(focused!==editor&&!editor.contains(focused)&&focused!==document.body&&focused!==document.documentElement)return;
       const shell=composerShell(editor),v=viewport(),rr=shell.getBoundingClientRect();
       if(rr.height<=0)return;
@@ -1603,11 +1562,13 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     if(lastRoom!==room()){sceneChoices.clear();lastRoom=room();queueChatColor(true);stopPreview();removeImportUI();close();scope='all';category='';search='';menuSource=null;}
     syncSceneLauncher();
     syncSceneConnectionUI();queueSceneIntro();
-    queueShortcutFit();
     if(currentRoot&&(!currentRoot.host.isConnected||(inlinePopup&&(!inlinePopup.contains(inlineTabs)||!visible(inlinePopup)||inlinePopup.getAttribute('data-state')==='closed'))))close();
+    if(inlinePopup)queueShortcutFit();
     for(const pop of document.querySelectorAll(POP)){
-      const tabs=pop.querySelector('[role="tablist"]');if(!tabs)continue;const existing=tabs.querySelector('[data-pocket-ooc-tab]');if(existing){existing.hidden=!prefs.tab;styleTab(existing,tabs);continue;}if(!prefs.tab)continue;
-      const b=btn('포켓OOC',e=>{e.stopPropagation();if(currentRoot&&mode==='inline'&&pop.contains(currentRoot.host))close();else open('inline',pop);});b.dataset.pocketOocTab='1';b.setAttribute('aria-pressed','false');tabs.style.overflowX='auto';b.style.cssText='flex:none;white-space:nowrap;background:transparent;border:0;padding:0 8px 8px;font-size:14px;';tabs.append(b);styleTab(b,tabs);
+      const tabs=pop.querySelector('[role="tablist"]');if(!tabs)continue;const existing=tabs.querySelector('[data-pocket-ooc-tab]');if(existing){if(existing.hidden===prefs.tab)existing.hidden=!prefs.tab;styleTab(existing,tabs);continue;}if(!prefs.tab)continue;
+      const b=btn('포켓OOC',e=>{e.stopPropagation();if(currentRoot&&mode==='inline'&&pop.contains(currentRoot.host))close();else open('inline',pop);});b.dataset.pocketOocTab='1';b.setAttribute('aria-pressed','false');
+      b.addEventListener('mousedown',e=>{const c=composer();if(c&&(document.activeElement===c||c.contains(document.activeElement)))e.preventDefault();});
+      tabs.style.overflowX='auto';b.style.cssText='flex:none;white-space:nowrap;background:transparent;border:0;padding:0 8px 8px;font-size:14px;';tabs.append(b);styleTab(b,tabs);
     }
     syncImportUI();
     for(const menu of document.querySelectorAll('[role="menu"][data-state="open"],[role="menu"]')){
@@ -1643,7 +1604,7 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
   }
   window.addEventListener('pointerdown',captureSource,true);
   window.addEventListener('click',captureSource,true);
-  document.addEventListener('click',e=>{const t=e.target;if(t instanceof Element&&t.closest(POP+' [role="tab"]')&&!t.closest('[data-pocket-ooc-tab]')&&mode==='inline')close();},true);
+  document.addEventListener('click',e=>{const t=e.target;if(inlinePopup&&t instanceof Element&&t.closest(POP+' [role="tab"]')&&!t.closest('[data-pocket-ooc-tab]'))close();},true);
   let pending=false;function queue(){if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;scan();});}
   const observer=new MutationObserver(ms=>{if(ms.some(m=>[...m.addedNodes,...m.removedNodes].some(n=>n.nodeType===1&&!n.matches?.('[data-pocket-ooc-tab],[data-pocket-ooc-import],[data-pocket-ooc-panel]'))||m.type==='attributes'))queue();});
   observer.observe(document.body||document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['data-state','aria-selected']});
@@ -1818,7 +1779,7 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     finally{clearTimeout(timeout);updateBusy=false;paintUpdateUI();}
   }
   const RELEASE_NOTES=[
-    ['🛠️ 단축어 메뉴 터치 안정화','크랙의 내 단축어에서 삭제·수정 등 기본 메뉴와 포켓OOC에 담기가 겹치지 않도록 개선했어요. 기존 보관함과 단축어는 그대로 유지돼요.']
+    ['🛠️ 단축어 탭 전환 안정화','크랙 기본 단축어와 포켓OOC 탭을 오갈 때 화면이 흔들리는 문제를 개선했어요. 기존 보관함과 단축어는 그대로 유지돼요! 💜']
   ];
   const updateSeenKey=KEY+'.release.seen.'+VERSION;
   let releaseSeen=false,releaseOverlay=null,releaseRoom='',releaseStart=Date.now();
