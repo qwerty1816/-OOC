@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🧸 포켓OOC
 // @namespace    local.crack.pocket-ooc
-// @version      0.1.2
+// @version      0.1.3
 // @description  랙시들만의 OOC 저장소 🧸💜
 // @updateURL    https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
 // @downloadURL  https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
@@ -110,7 +110,7 @@
   function boot(){
   if (document.getElementById('pocket-ooc-host')) return;
   const KEY = 'crack.pocket.ooc.v1', POS = KEY + '.pos', PREF=KEY+'.pref', SIZE=KEY+'.size';
-  const VERSION='0.1.2', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
+  const VERSION='0.1.3', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
   const ICON_SIZE=34, DEFAULT_SIZE={w:320,h:390};
   let panelSize={...DEFAULT_SIZE};try{const p=JSON.parse(localStorage.getItem(SIZE)||'null');if(p&&Number.isFinite(p.w)&&Number.isFinite(p.h)&&p.w>0&&p.h>0)panelSize={w:Math.min(8192,p.w),h:Math.min(8192,p.h)};}catch{}
   let prefs={float:true,tab:true};try{const p=JSON.parse(localStorage.getItem(PREF)||'null');if(p&&typeof p.float==='boolean'&&typeof p.tab==='boolean'&&(p.float||p.tab))prefs=p;}catch{}
@@ -1232,51 +1232,96 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     if(!storageOK)notice('저장소 읽기 실패: 기존 데이터 보호를 위해 저장을 중단했어요.');
     applyPanelSize();attachRoseScroll(panel,body);
   }
-  // Reserve a non-interactive slot in the native menu. The real button lives
-  // in PocketOOC's own shadow root, outside the native React/Radix event tree.
+  // Keep the native items in their original order. The isolated Pocket button
+  // is only interactive after its reserved slot is stable and unobstructed.
   let importUI=null, gesture=null, ghost=null, menuFrame=0;
+  const importRectKey=r=>[r.left,r.top,r.width,r.height].join(',');
+  const importPoint=(r,x,y)=>Number.isFinite(x)&&Number.isFinite(y)&&x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom;
+  const importOverlap=(a,b)=>Math.min(a.right,b.right)-Math.max(a.left,b.left)>.5&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>.5;
+  const importLive=ui=>!!ui&&ui.menu.isConnected&&ui.slot.isConnected&&ui.button.isConnected&&ui.menu.contains(ui.slot)&&visible(ui.menu)&&!ui.menu.closest('[hidden],[aria-hidden="true"],[data-state="closed"]')&&room()===ui.room;
   function removeImportUI(){
-    if(!importUI)return;importUI.slot.remove();importUI.button.remove();importUI=null;
+    if(!importUI)return;const ui=importUI;importUI=null;ui.button.remove();ui.slot.remove();
+    if(menuFrame){cancelAnimationFrame(menuFrame);menuFrame=0;}
+  }
+  function safeImportRect(ui){
+    if(!importLive(ui))return null;
+    const r=ui.slot.getBoundingClientRect(),m=ui.menu.getBoundingClientRect();
+    if(r.width<24||r.height<24||r.left<m.left-1||r.right>m.right+1||r.top<m.top-1||r.bottom>m.bottom+1)return null;
+    // A clipped or overlapping slot is never an import target.
+    const vw=document.documentElement.clientWidth||innerWidth,vh=document.documentElement.clientHeight||innerHeight;
+    if(r.left<0||r.top<0||r.right>vw||r.bottom>vh)return null;
+    const st=getComputedStyle(ui.menu);
+    if(st.display==='none'||st.visibility!=='visible'||Number(st.opacity)===0)return null;
+    for(const item of ui.menu.querySelectorAll('[role="menuitem"],button,[role="button"]')){
+      if(item.closest('[role="menu"]')===ui.menu&&visible(item)&&importOverlap(r,item.getBoundingClientRect()))return null;
+    }
+    return r;
+  }
+  function setImportReady(ui,ready){
+    if(ui.ready===ready)return;ui.ready=ready;ui.button.style.visibility=ready?'visible':'hidden';ui.button.style.pointerEvents=ready?'auto':'none';ui.button.tabIndex=ready?0:-1;
   }
   function syncImportUI(){
     const ui=importUI;if(!ui)return;
-    if(!ui.menu.isConnected||!ui.slot.isConnected||!visible(ui.menu)||ui.menu.getAttribute('data-state')==='closed'||room()!==ui.room){removeImportUI();return;}
-    const r=ui.slot.getBoundingClientRect();if(!r.width||!r.height){removeImportUI();return;}
-    const rectKey=[r.left,r.top,r.width,r.height].join(',');if(ui.rectKey!==rectKey){ui.rectKey=rectKey;ui.button.style.left=r.left+'px';ui.button.style.top=r.top+'px';ui.button.style.width=r.width+'px';ui.button.style.height=r.height+'px';}
+    if(!importLive(ui)){removeImportUI();return;}
+    const r=safeImportRect(ui);
+    if(!r){ui.rectKey='';setImportReady(ui,false);}
+    else{
+      const rectKey=importRectKey(r);
+      if(ui.rectKey!==rectKey){setImportReady(ui,false);ui.rectKey=rectKey;ui.stableAt=Date.now();ui.button.style.left=r.left+'px';ui.button.style.top=r.top+'px';ui.button.style.width=r.width+'px';ui.button.style.height=r.height+'px';}
+      else if(Date.now()-ui.stableAt>=100)setImportReady(ui,true);
+    }
     if(!menuFrame)menuFrame=requestAnimationFrame(()=>{menuFrame=0;syncImportUI();});
   }
-  function importHit(e,ui){
-    if(!ui)return false;return e.composedPath().includes(ui.button);
+  function importHit(e,ui){return !!ui&&e.composedPath().includes(ui.button);}
+  function exactImportTarget(ui,point){
+    if(!ui?.ready||ui!==importUI)return false;
+    const r=safeImportRect(ui);if(!r||importRectKey(r)!==ui.rectKey)return false;
+    const b=ui.button.getBoundingClientRect();
+    if(['left','top','right','bottom'].some(k=>Math.abs(b[k]-r[k])>1))return false;
+    const x=point?point.clientX:r.left+r.width/2,y=point?point.clientY:r.top+r.height/2;
+    if(!importPoint(r,x,y)||!importPoint(b,x,y))return false;
+    // Peek under our isolated overlay. Never import over any native option
+    // or over another dialog, even before the next animation-frame update.
+    const prev=ui.button.style.pointerEvents;let under;
+    try{ui.button.style.pointerEvents='none';under=document.elementFromPoint(x,y);}finally{ui.button.style.pointerEvents=prev;}
+    if(!under||!ui.menu.contains(under))return false;
+    const native=under.closest('[role="menuitem"],button,[role="button"]');
+    return !(native&&ui.menu.contains(native));
   }
   function stopOwn(e){e.stopImmediatePropagation();if(e.cancelable)e.preventDefault();}
   function captureOwn(e){
-    const ui=importUI, hit=importHit(e,ui);
-    if(!e.isTrusted&&!hit)return;
-    // A fresh physical press is intentional, even within the ghost-click guard.
-    if(e.type==='pointerdown'&&!gesture)ghost=null;
+    const ui=importUI,hit=importHit(e,ui);
+    if(ghost&&Date.now()>=ghost.until)ghost=null;
+    if(!e.isTrusted){if(hit)stopOwn(e);return;}
     const keyboard=e.type==='keydown'||e.type==='keyup';
-    if(keyboard){if(!hit||!['Enter',' '].includes(e.key))return;stopOwn(e);if(e.type==='keydown'&&!e.repeat)pocketImport(ui);return;}
-    // A canceled pointer/touch gesture must not produce a delayed native click
-    // on another option when the host repositions or closes its menu.
+    if(keyboard){if(!hit||!['Enter',' '].includes(e.key))return;stopOwn(e);if(e.type==='keydown'&&!e.repeat&&exactImportTarget(ui))pocketImport(ui);return;}
     const point=e.changedTouches?.[0]||e;
+    // A new native press must pass through untouched. Keep the guard only
+    // for the delayed events belonging to the preceding Pocket gesture.
+    if(e.type==='pointerdown'){
+      ghost=null;
+      if(!hit){gesture=null;return;}
+      stopOwn(e);
+      gesture={id:e.pointerId,ui,x:e.clientX,y:e.clientY,key:ui.rectKey,valid:e.button===0&&e.isPrimary!==false&&exactImportTarget(ui)};
+      return;
+    }
     const nearby=ghost&&Date.now()<ghost.until&&Number.isFinite(point.clientX)&&Math.hypot(point.clientX-ghost.x,point.clientY-ghost.y)<30;
     const tail=nearby&&['mousedown','mouseup','click','dblclick','touchend','contextmenu'].includes(e.type);
-    if(!hit&&!gesture&&!tail)return;
-    if(e.type==='pointerdown'){
-      if(!hit){return;}
-      if(e.button!==0){stopOwn(e);return;}
-      gesture={id:e.pointerId,ui,x:e.clientX,y:e.clientY};stopOwn(e);return;
+    if(e.type==='pointermove'){
+      if(gesture&&gesture.id===e.pointerId){if(Math.hypot(e.clientX-gesture.x,e.clientY-gesture.y)>=12)gesture.valid=false;stopOwn(e);}
+      else if(hit)stopOwn(e);return;
     }
-    if(e.type==='pointermove'){if(gesture&&gesture.id===e.pointerId)stopOwn(e);else if(hit)stopOwn(e);return;}
     if(e.type==='pointerup'||e.type==='pointercancel'){
       if(!gesture||gesture.id!==e.pointerId){if(hit)stopOwn(e);return;}
       const g=gesture;gesture=null;stopOwn(e);ghost={x:e.clientX,y:e.clientY,until:Date.now()+650};
-      if(e.type==='pointerup'&&g.ui===ui&&hit&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<12)pocketImport(g.ui);
+      if(e.type==='pointerup'&&g.valid&&g.ui===ui&&hit&&g.key===ui.rectKey&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<12&&exactImportTarget(ui,e))pocketImport(ui);
       return;
     }
-    if(!hit&&!tail&&!gesture)return;
+    if(!hit&&!gesture&&!tail)return;
     stopOwn(e);
-    if(e.type==='click'&&hit&&!tail&&!gesture){ghost={x:e.clientX,y:e.clientY,until:Date.now()+650};pocketImport(ui);}
+    // Accessible activation produces a trusted click with detail=0.
+    // Ordinary mouse/touch clicks alone never import without a valid press.
+    if(e.type==='click'&&hit&&!tail&&!gesture&&e.detail===0&&!ghost&&exactImportTarget(ui))pocketImport(ui);
   }
   for(const event of ['pointerdown','pointerup','pointercancel','pointermove','mousedown','mouseup','touchstart','touchend','touchcancel','click','dblclick','keydown','keyup','contextmenu']){
     window.addEventListener(event,captureOwn,{capture:true,passive:false});
@@ -1584,9 +1629,11 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
       const nativeStyle=getComputedStyle(view);
       b.style.color=nativeStyle.color;b.style.fontFamily=nativeStyle.fontFamily;b.style.fontSize=nativeStyle.fontSize;b.style.fontWeight=nativeStyle.fontWeight;b.style.lineHeight=nativeStyle.lineHeight;b.style.paddingLeft=nativeStyle.paddingLeft;b.style.paddingRight=nativeStyle.paddingRight;
 
-      // Reserve the gap and render the active button outside the native menu.
-      anchor.before(slot);shadow.append(b);
-      importUI={menu,slot,button:b,source,view,kind,room:room()};syncImportUI();break;
+      // Append after native options; do not insert before Delete or Report.
+      // Start hidden so the browser cannot target the new button while layout moves.
+      b.style.visibility='hidden';b.style.pointerEvents='none';b.tabIndex=-1;
+      anchor.parentElement.append(slot);shadow.append(b);
+      importUI={menu,slot,button:b,source,view,kind,room:room(),ready:false};syncImportUI();break;
     }
     checkPreview();
   }
@@ -1771,8 +1818,7 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     finally{clearTimeout(timeout);updateBusy=false;paintUpdateUI();}
   }
   const RELEASE_NOTES=[
-    ['📝 OOC 편집 화면 개선','이름과 설명을 위에 표시하고 카테고리·저장 설정을 접어 더 쉽게 사용할 수 있어요.'],
-    ['🩷 필터 개선','전체와 즐겨찾기를 고정하고, 직접 추가한 카테고리와 함께 필터링할 수 있어요. 기존 보관함은 그대로 유지돼요.']
+    ['🛠️ 단축어 메뉴 터치 안정화','크랙의 내 단축어에서 삭제·수정 등 기본 메뉴와 포켓OOC에 담기가 겹치지 않도록 개선했어요. 기존 보관함과 단축어는 그대로 유지돼요.']
   ];
   const updateSeenKey=KEY+'.release.seen.'+VERSION;
   let releaseSeen=false,releaseOverlay=null,releaseRoom='',releaseStart=Date.now();
