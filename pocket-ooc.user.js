@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🧸 포켓OOC
 // @namespace    local.crack.pocket-ooc
-// @version      0.1.4
+// @version      0.1.5
 // @description  랙시들만의 OOC 저장소 🧸💜
 // @updateURL    https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
 // @downloadURL  https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
@@ -110,7 +110,7 @@
   function boot(){
   if (document.getElementById('pocket-ooc-host')) return;
   const KEY = 'crack.pocket.ooc.v1', POS = KEY + '.pos', PREF=KEY+'.pref', SIZE=KEY+'.size';
-  const VERSION='0.1.4', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
+  const VERSION='0.1.5', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
   const ICON_SIZE=34, DEFAULT_SIZE={w:320,h:390};
   let panelSize={...DEFAULT_SIZE};try{const p=JSON.parse(localStorage.getItem(SIZE)||'null');if(p&&Number.isFinite(p.w)&&Number.isFinite(p.h)&&p.w>0&&p.h>0)panelSize={w:Math.min(8192,p.w),h:Math.min(8192,p.h)};}catch{}
   let prefs={float:true,tab:true};try{const p=JSON.parse(localStorage.getItem(PREF)||'null');if(p&&typeof p.float==='boolean'&&typeof p.tab==='boolean'&&(p.float||p.tab))prefs=p;}catch{}
@@ -517,6 +517,16 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     if(Number.isFinite(item.created)&&Number.isFinite(item.updated)&&item.updated>=item.created&&item.updated-item.created<=10)return 'original';
     return 'unknown';
   }
+  function nativeSlashRange(editor){
+    if(mode!=='inline'||!inlinePopup||!visible(inlinePopup)||inlinePopup.getAttribute('data-state')==='closed')return null;
+    const doc=editor.state?.doc,last=doc?.lastChild;
+    if(!last||last.type?.name!=='paragraph'||!/^\s*\/\s*$/.test(last.textContent))return null;
+    let onlyText=true;
+    last.forEach(n=>{if(!n.isText)onlyText=false;});
+    if(!onlyText)return null;
+    const from=doc.content.size-last.nodeSize+1,to=doc.content.size-1;
+    return from<=to?{from,to}:null;
+  }
   function insertNative(item){
     const r=room(),e=composer();if(!r||!e||!visible(e)){notice('채팅 입력창을 찾지 못했어요. 입력창을 펼쳐 주세요.');return;}
     if(item.room&&item.room!==r){notice('다른 채팅방의 OOC예요.');return;}
@@ -537,7 +547,9 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     // Preserve the existing document and other native shortcut nodes.
     try{
       const empty=!getText(e).trim()&&!before.length;
-      const ok=empty?editor.commands.setContent({type:'doc',content:[paragraph]},true):editor.commands.insertContentAt(editor.state.doc.content.size,[paragraph]);
+      const slash=nativeSlashRange(editor);
+      const ok=slash?editor.commands.insertContentAt(slash,paragraph.content):
+        empty?editor.commands.setContent({type:'doc',content:[paragraph]},true):editor.commands.insertContentAt(editor.state.doc.content.size,[paragraph]);
       const found=nativeNodes(editor.getJSON()).some(n=>n.id===item.sourceId&&n.label===label&&n.sourceType==='HUB');
       if(!ok||!found){
         if(JSON.stringify(editor.getJSON())!==JSON.stringify(doc))editor.commands.setContent(doc,true);
@@ -1624,8 +1636,8 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
   const CHAT_ASSIST='[data-role="assistant"],[data-message-role="assistant"],[data-author-role="assistant"]';
   const COLOR_EXCLUDE='[contenteditable],textarea,pre,code,button,[role="dialog"],[data-scene-hidden],[data-pocket-ooc-panel]';
   const chatColorStyle=el('style',`
-    [data-pocket-chat-color="dark"]{color:#e69ab3!important;font-weight:600!important}
-    [data-pocket-chat-color="light"]{color:#a64c72!important;font-weight:600!important}
+    [data-pocket-chat-color="dark"],[data-pocket-chat-color="dark"] :is(span,strong,em,b,i,a){color:#e69ab3!important;font-weight:600!important}
+    [data-pocket-chat-color="light"],[data-pocket-chat-color="light"] :is(span,strong,em,b,i,a){color:#a64c72!important;font-weight:600!important}
   `);
   (document.head||document.documentElement).append(chatColorStyle);
   const colorDirty=new Set();let colorFrame=0,colorAll=true;
@@ -1651,6 +1663,10 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     }
     return document.documentElement.classList.contains('dark')||matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';
   }
+  // Display only: compare the visible label rather than raw markdown or OOC body.
+  function displayAlias(s){
+    return String(s||'').normalize('NFC').replace(/[\u200b\ufeff]/g,'').replace(/\s+/g,' ').trim();
+  }
   function colorGroup(g,aliases){
     if(!g?.isConnected)return;
     const marked=[...g.querySelectorAll('[data-pocket-chat-color]')];
@@ -1664,8 +1680,12 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     }
     const candidates=[...g.querySelectorAll('.wrtn-markdown p,.wrtn-markdown, p, span, div')].filter(n=>{
       if(n.closest(CHAT_GROUP)!==g||!userMessageGroup(g,n)||n.querySelector(COLOR_EXCLUDE))return false;
-      const t=String(n.textContent||'').trim();
-      return t.startsWith('!')&&aliases.has(t);
+      const raw=displayAlias(n.textContent);
+      if(!raw.startsWith('!'))return false;
+      // Hidden rendering metadata can be included in textContent.  Use
+      // visible text for the complete-label match; never color mixed prose.
+      const shown=typeof n.innerText==='string'&&n.getClientRects().length?displayAlias(n.innerText):raw;
+      return aliases.has(shown);
     });
     for(const n of candidates){
       // If both a parent and its child match, color the innermost element
@@ -1681,7 +1701,7 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     if(all)colorAll=true;if(colorFrame||document.hidden)return;
     colorFrame=requestAnimationFrame(()=>{
       colorFrame=0;
-      const r=room(),aliases=new Set(state.filter(x=>!x.room||x.room===r).map(x=>localAlias(x.title)));
+      const r=room(),aliases=new Set(state.filter(x=>!x.room||x.room===r).map(x=>displayAlias(localAlias(x.title))));
       const groups=colorAll?[...document.querySelectorAll(CHAT_GROUP)]:[...colorDirty];colorAll=false;colorDirty.clear();
       for(const g of groups)try{colorGroup(g,aliases);}catch{}
     });
@@ -1779,7 +1799,7 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     finally{clearTimeout(timeout);updateBusy=false;paintUpdateUI();}
   }
   const RELEASE_NOTES=[
-    ['🛠️ 단축어 탭 전환 안정화','크랙 기본 단축어와 포켓OOC 탭을 오갈 때 화면이 흔들리는 문제를 개선했어요. 기존 보관함과 단축어는 그대로 유지돼요! 💜']
+    ['🛠️ 단축어 삽입·표시 개선','크랙 단축어 삽입 시 / 중복 문제를 수정하고, 직접 등록한 OOC의 분홍색 표시를 개선했어요.']
   ];
   const updateSeenKey=KEY+'.release.seen.'+VERSION;
   let releaseSeen=false,releaseOverlay=null,releaseRoom='',releaseStart=Date.now();
