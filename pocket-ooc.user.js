@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🧸 포켓OOC
 // @namespace    local.crack.pocket-ooc
-// @version      0.1.5
+// @version      0.1.6
 // @description  랙시들만의 OOC 저장소 🧸💜
 // @updateURL    https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
 // @downloadURL  https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
@@ -107,10 +107,10 @@
     if(open){try{pocketSceneSent?.(data);}catch{}if(result?.room)try{pocketLocalSent?.(result.room);}catch{}}
     return sent;
   };
-  function boot(){
+  async function boot(){
   if (document.getElementById('pocket-ooc-host')) return;
   const KEY = 'crack.pocket.ooc.v1', POS = KEY + '.pos', PREF=KEY+'.pref', SIZE=KEY+'.size';
-  const VERSION='0.1.5', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
+  const VERSION='0.1.6', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
   const ICON_SIZE=34, DEFAULT_SIZE={w:320,h:390};
   let panelSize={...DEFAULT_SIZE};try{const p=JSON.parse(localStorage.getItem(SIZE)||'null');if(p&&Number.isFinite(p.w)&&Number.isFinite(p.h)&&p.w>0&&p.h>0)panelSize={w:Math.min(8192,p.w),h:Math.min(8192,p.h)};}catch{}
   let prefs={float:true,tab:true};try{const p=JSON.parse(localStorage.getItem(PREF)||'null');if(p&&typeof p.float==='boolean'&&typeof p.tab==='boolean'&&(p.float||p.tab))prefs=p;}catch{}
@@ -132,16 +132,175 @@
   const btn = (text, cb, cls) => {const b=el('button',text,cls);b.type='button';b.addEventListener('click',cb);return b;};
   let pendingPreview=null, hiddenNative=[], editReturn=null, scrollCleanup=null;
   let inlinePopup=null,inlineTabs=null,inlineChain=[],inlineFitKey='';
-  let storageOK=true, state=[], scope='all', search='', category='', favorite=false, sort='recent', editing=null, currentRoot=null, mode='float', lastRoom=room(), menuSource=null;
+  // Normal archives keep their original LocalStorage format and location.
+  // Only a failed quota-limited write may activate the dedicated fallback.
+  // A tiny non-array marker deliberately makes older builds read-only.
+  const ARCHIVE_DB='crack.pocket.ooc.fallback.v1', ARCHIVE_STORE='archive', ARCHIVE_ID='items', ARCHIVE_MARK='0';
+  let storageOK=false,state=[],scope='all',search='',category='',favorite=false,sort='recent',editing=null,currentRoot=null,mode='float',lastRoom=room(),menuSource=null;
+  let storageProblem='',archiveQueue=Promise.resolve(),archiveChannel=null;
+  const archiveError=(name,message)=>Object.assign(new Error(message),{name});
+  function validArchive(data){
+    if(!Array.isArray(data)||data.some(x=>!x||typeof x.id!=='string'||typeof x.title!=='string'||typeof x.text!=='string')||new Set(data.map(x=>x.id)).size!==data.length)throw archiveError('DataError','Invalid Pocket archive');
+    return data;
+  }
+  function nativeArchive(){
+    const raw=localStorage.getItem(KEY);
+    return {raw,items:raw===ARCHIVE_MARK?null:raw===null?[]:validArchive(JSON.parse(raw))};
+  }
+  function fallbackRecord(value){
+    if(!value||typeof value.ticket!=='string'||!value.ticket)throw archiveError('DataError','Missing fallback archive');
+    validArchive(value.items);return value;
+  }
+  function quotaFailure(error){return error?.name==='QuotaExceededError'||error?.name==='NS_ERROR_DOM_QUOTA_REACHED'||error?.code===22||error?.code===1014;}
+  function openArchive(){
+    return new Promise((resolve,reject)=>{
+      let request,done=false;
+      const finish=(error,db)=>{if(done){db?.close();return;}done=true;clearTimeout(timer);error?reject(error):resolve(db);};
+      const timer=setTimeout(()=>finish(archiveError('TimeoutError','Archive open timeout')),4000);
+      try{
+        request=indexedDB.open(ARCHIVE_DB,1);
+        request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains(ARCHIVE_STORE))request.result.createObjectStore(ARCHIVE_STORE);};
+        request.onblocked=()=>finish(archiveError('InvalidStateError','Archive blocked'));
+        request.onerror=()=>finish(request.error||archiveError('UnknownError','Archive open failed'));
+        request.onsuccess=()=>finish(null,request.result);
+      }catch(error){finish(error);}
+    });
+  }
+  function archiveTransaction(db,write,action){
+    return new Promise((resolve,reject)=>{
+      let tx,result,failure,timer;
+      try{
+        tx=db.transaction(ARCHIVE_STORE,write?'readwrite':'readonly');
+        const store=tx.objectStore(ARCHIVE_STORE),request=store.get(ARCHIVE_ID);
+        tx.oncomplete=()=>{clearTimeout(timer);resolve(result);};
+        tx.onabort=()=>{clearTimeout(timer);reject(failure||tx.error||archiveError('AbortError','Archive transaction aborted'));};
+        timer=setTimeout(()=>{failure=archiveError('TimeoutError','Archive transaction timeout');try{tx.abort();}catch{/* already completed; wait for completion event */}},8000);
+        request.onsuccess=()=>{
+          try{result=action(request.result,store);}
+          catch(error){failure=error;try{tx.abort();}catch{clearTimeout(timer);reject(error);}}
+        };
+      }catch(error){clearTimeout(timer);try{tx?.abort();}catch{}reject(error);}
+    });
+  }
+  function serializeArchive(action){
+    // Serialize same-tab actions; when available also coordinate updated tabs.
+    // Older builds see the non-array marker and refuse to overwrite it.
+    const run=async()=>{
+      // Some userscript/browser contexts expose Web Locks but deny access.
+      // Do not disable ordinary LocalStorage on those devices; only bypass
+      // the optional lock if its callback was never entered.
+      let entered=false;
+      try{
+        const locks=globalThis.navigator?.locks;
+        if(locks&&typeof locks.request==='function')return await locks.request(ARCHIVE_DB,()=>{entered=true;return action();});
+      }catch(error){
+        if(entered||!['SecurityError','NotAllowedError','NotSupportedError','TypeError'].includes(error?.name))throw error;
+      }
+      return action();
+    };
+    const result=archiveQueue.then(run,run);
+    archiveQueue=result.catch(()=>{});
+    return result;
+  }
+  function storageMessage(error){
+    if(quotaFailure(error))return '브라우저 저장 공간이 부족해요.';
+    if(error?.name==='ConflictError')return '다른 탭에서 보관함이 변경됐어요. 다시 시도해 주세요.';
+    if(error?.name==='DataError'||error?.name==='SyntaxError')return '보관함 데이터를 확인할 수 없어요. 기존 데이터는 덮어쓰지 않아요.';
+    if(error?.name==='SecurityError'||error?.name==='NotAllowedError')return '브라우저가 저장소 접근을 제한하고 있어요.';
+    return '브라우저 저장소 연결에 실패했어요. 잠시 후 다시 시도해 주세요.';
+  }
+  function accepted(items){state=items;storageOK=true;storageProblem='';}
+  function announceArchive(){try{archiveChannel?.postMessage('changed');}catch{}}
+  async function readFallback(){
+    const db=await openArchive();
+    try{return await archiveTransaction(db,false,value=>fallbackRecord(value).items);}
+    finally{db.close();}
+  }
+  async function saveFallback(db,change){
+    return archiveTransaction(db,true,(value,store)=>{
+      if(localStorage.getItem(KEY)!==ARCHIVE_MARK)throw archiveError('ConflictError','Fallback marker changed');
+      const current=fallbackRecord(value),outcome=change(current.items);
+      const items=validArchive(outcome.items);
+      if(outcome.write!==false)store.put({ticket:current.ticket,items},ARCHIVE_ID);
+      return {...outcome,items};
+    });
+  }
+  async function activateFallback(original,change){
+    const db=await openArchive();
+    try{
+      // The native write threw and was atomic: retain its exact original value
+      // until the new complete archive is durably committed in IndexedDB.
+      const prepared=await archiveTransaction(db,true,(value,store)=>{
+        const current=nativeArchive();
+        if(current.raw===ARCHIVE_MARK)return {alreadyActive:true};
+        if(current.raw!==original.raw)throw archiveError('ConflictError','Native archive changed');
+        const outcome=change(current.items),items=validArchive(outcome.items);
+        if(outcome.write===false)return {noWrite:true,outcome:{...outcome,items}};
+        const ticket=uid();
+        store.put({ticket,items},ARCHIVE_ID);
+        return {ticket,outcome:{...outcome,items}};
+      });
+      if(prepared.alreadyActive)return await saveFallback(db,change);
+      if(prepared.noWrite)return prepared.outcome;
+      // A second serialized transaction verifies the committed data before
+      // replacing only Pocket's original key with the one-character marker.
+      // An interrupted/failed switch leaves native data authoritative.
+      return await archiveTransaction(db,true,value=>{
+        const candidate=fallbackRecord(value);
+        if(candidate.ticket!==prepared.ticket||JSON.stringify(candidate.items)!==JSON.stringify(prepared.outcome.items))throw archiveError('ConflictError','Fallback staging changed');
+        const raw=localStorage.getItem(KEY);
+        if(raw!==original.raw)throw archiveError('ConflictError','Native archive changed before switch');
+        localStorage.setItem(KEY,ARCHIVE_MARK);
+        if(localStorage.getItem(KEY)!==ARCHIVE_MARK)throw archiveError('ConflictError','Fallback marker not recorded');
+        return {...prepared.outcome,activated:true};
+      });
+    }finally{db.close();}
+  }
   function load(){
-    try{const raw=localStorage.getItem(KEY);const data=raw===null?[]:JSON.parse(raw);if(!Array.isArray(data))throw Error();state=data;storageOK=true;}
-    catch{storageOK=false;}
+    return serializeArchive(async()=>{
+      const current=nativeArchive();
+      // No IndexedDB open or migration for an ordinary valid archive.
+      const items=current.raw===ARCHIVE_MARK?await readFallback():current.items;
+      accepted(items);return true;
+    }).catch(error=>{storageOK=false;storageProblem=storageMessage(error);return false;});
   }
-  function commit(next){
-    if(!storageOK){notice('저장소를 읽을 수 없어요. 기존 데이터를 보호하기 위해 저장을 중단했어요.');toast('포켓OOC 저장소 읽기 실패');return false;}
-    try{localStorage.setItem(KEY,JSON.stringify(next));state=next;return true;}catch{notice('저장 실패: 저장 공간을 확인해 주세요. 편집 내용은 유지됩니다.');toast('저장 실패: 기존 저장 내용은 유지했어요.');return false;}
+  function commit(change){
+    return serializeArchive(async()=>{
+      let current,db,result;
+      try{
+        current=nativeArchive();
+        if(current.raw===ARCHIVE_MARK){
+          db=await openArchive();
+          result=await saveFallback(db,change);
+        }else{
+          // Same synchronous read/modify/write path as the existing release.
+          accepted(current.items);
+          const outcome=change(current.items),items=validArchive(outcome.items);
+          if(outcome.write===false)return {...outcome,items};
+          const encoded=JSON.stringify(items);
+          try{
+            if(localStorage.getItem(KEY)!==current.raw)throw archiveError('ConflictError','Native archive changed');
+            localStorage.setItem(KEY,encoded);
+            result={...outcome,items};
+          }catch(error){
+            if(!quotaFailure(error))throw error;
+            result=await activateFallback(current,change);
+          }
+        }
+        accepted(result.items);
+        if(result.write!==false)announceArchive();
+        if(result.activated)toast('저장 공간 부족으로 보조 저장소를 사용해요. 기존 OOC도 함께 보존했어요.');
+        return result;
+      }finally{db?.close();}
+    }).catch(error=>{
+      // A failed write must never report success or replace the editor draft.
+      // Keep the previously displayed list; reload on the next interaction.
+      storageProblem=storageMessage(error);
+      notice(storageProblem+' 기존 보관함은 보호하고 있어요.');toast(storageProblem+'\n저장되지 않은 내용은 다시 저장해 주세요.');
+      return null;
+    });
   }
-  load();
+  await load();
   const css = `
 .scene-choice-overlay{position:absolute;inset:0;z-index:6;display:flex;align-items:center;justify-content:center;padding:8px;background:#60394755;overflow:auto;overscroll-behavior:contain}
 .scene-choice-card{display:flex;flex-direction:column;gap:6px;width:min(280px,100%);max-height:100%;overflow:auto;padding:12px;border-radius:16px;background:#fff8fa;border:1px solid #e9bdcc;box-shadow:0 5px 20px #60394725}
@@ -856,14 +1015,13 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     sceneChoices.delete(r);
   };
   window.__pocketOOCSceneLinkV1=Object.freeze({version:1,resolve:sceneResolve,isPanelOpen:()=>!!currentRoot?.host.isConnected&&(mode!=='inline'||!!inlinePopup&&visible(inlinePopup)&&inlinePopup.getAttribute('data-state')!=='closed')});
-  function latestItem(id){
-    load();const latest=storageOK?state.find(x=>x.id===id):null;
+  async function latestItem(id){
+    await load();const latest=storageOK?state.find(x=>x.id===id):null;
     if(!latest)notice('최신 OOC를 불러오지 못했어요. 보관함을 다시 열어 주세요.');
     return latest;
   }
-  function performInsert(id,choice){
-    const latest=latestItem(id);if(!latest)return;
-    const r=room();
+  async function performInsert(id,choice){
+    const r=room(),origin=currentRoot;const latest=await latestItem(id);if(!latest||r!==room()||currentRoot!==origin)return;
     keepSceneComposerOpen();
     const native=typeof latest.sourceId==='string'&&/^[0-9a-f]{24}$/i.test(latest.sourceId)&&nativeSourceStatus(latest)==='original';
     const ok=native?insertNative(latest):insertLocal(latest);
@@ -875,8 +1033,8 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       toast('/'+nativeName(latest.title)+' · 원문 '+countLabel(latest)+' · 삽입 완료');
     }
   }
-  function insert(item){
-    const latest=latestItem(item.id);if(!latest)return;
+  async function insert(item){
+    const originalRoom=room(),origin=currentRoot;const latest=await latestItem(item.id);if(!latest||room()!==originalRoom||currentRoot!==origin)return;
     if(!sceneCompatible()||!sceneLinkPromptEnabled())return performInsert(latest.id,null);
     const panel=currentRoot?.querySelector('.panel');if(!panel)return;
     panel.querySelector('.scene-choice-overlay')?.remove();
@@ -1070,10 +1228,10 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
         if(details.hidden){preview.hidden=true;preview.textContent='';}
       },'compact-more');
       more.dataset.pocketMore='1';more.setAttribute('aria-expanded',String(!details.hidden));
-      const fav=compactControl(x.favorite?'♥':'♡',x.favorite?'즐겨찾기 해제':'즐겨찾기 추가',()=>{load();if(commit(state.map(i=>i.id===x.id?{...i,favorite:!i.favorite}:i)))renderAtScroll();},'compact-heart fav');
+      const fav=compactControl(x.favorite?'♥':'♡',x.favorite?'즐겨찾기 해제':'즐겨찾기 추가',async()=>{fav.disabled=true;try{if(await commit(items=>({items:items.map(i=>i.id===x.id?{...i,favorite:!i.favorite}:i)}))&&!editing)renderAtScroll();}finally{fav.disabled=false;}},'compact-heart fav');
       line.append(main,fav,btn('삽입',()=>insert(x),'primary compact-insert'),more);
       const actions=el('div',undefined,'row compact-actions');
-      actions.append(btn('원문',()=>{preview.hidden=!preview.hidden;preview.textContent=preview.hidden?'':x.text;}),btn('수정',()=>startEdit(x)),btn('삭제',()=>{if(confirm('이 OOC를 포켓OOC에서 삭제할까요?')){load();if(commit(state.filter(i=>i.id!==x.id))){compactOpenId=null;renderAtScroll();}}},'danger'));
+      actions.append(btn('원문',()=>{preview.hidden=!preview.hidden;preview.textContent=preview.hidden?'':x.text;}),btn('수정',()=>startEdit(x)),btn('삭제',async()=>{if(confirm('이 OOC를 포켓OOC에서 삭제할까요?')){if(await commit(items=>({items:items.filter(i=>i.id!==x.id)}))&&!editing){compactOpenId=null;renderAtScroll();}}},'danger'));
       details.append(meta,actions,preview);card.append(line,details);list.append(card);
     }
   }
@@ -1100,7 +1258,7 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     const panel=el('section',undefined,'panel'+(mode==='inline'?' inline':''));panel.setAttribute('aria-label','포켓OOC');const head=el('div',undefined,'head');head.append(el('strong','🧸 포켓OOC'),el('small',VERSION),btn('설정',()=>showSettings(body)),btn('닫기',close));panel.append(head);
     const body=el('div',undefined,'body');panel.append(body);const status=el('div',undefined,'status');status.setAttribute('role','status');panel.append(status);currentRoot.append(panel);if(mode==='float'){attachResize(panel);applyPanelSize();}
     attachRoseScroll(panel,body);
-    if(!storageOK)notice('저장소 읽기 실패: 기존 데이터 보호를 위해 저장을 중단했어요.');
+    if(!storageOK)notice(storageProblem+' 기존 데이터는 변경하지 않아요.');
     if(!prefs.sceneSetupDone&&!sceneIntroOffered){showSceneIntro(panel,head,body);return;}
     if(mode==='inline'){renderCompact(panel,head,body);paintUpdateUI();return;}
     renderFloatList(panel,head,body);paintUpdateUI();
@@ -1163,7 +1321,7 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       '연동 여부는 톱니바퀴 설정에서 언제든 변경할 수 있어요.'
     ],'테스트 중 삐이퍼·울랄라에서 종종 평범한 일상 OOC도 검열 안내와 함께 중단된 사례가 있어 이 옵션을 유지하도록 했어요. 서비스의 안전 정책 자체가 해제되거나 응답이 보장되는 것은 아니에요.');
     section('🔒 데이터 보관',[
-      'OOC는 현재 브라우저의 로컬 저장소에 보관돼요.',
+      'OOC는 현재 브라우저에 저장돼요. 기본 저장 공간이 부족하면 보조 저장소를 이용해요.',
       '기기 간 자동 동기화는 지원하지 않아요.',
       '브라우저의 사이트 데이터를 삭제하면 저장한 OOC가 사라질 수 있어요.'
     ]);
@@ -1199,8 +1357,13 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     if(item.author||item.sourceId)options.append(el('p',[item.author?'원작자 '+item.author:'',item.sourceId?'원본 ID '+item.sourceId:''].filter(Boolean).join(' · '),'hint'));
     const l=el('div','저장 범위','field');l.append(roseChoice('저장 범위',[['','공용'],[room(),'현재 채팅방',!room()]],item.room,v=>item.room=v));options.append(l);
     field(body,'OOC 원문','text',true).placeholder='OOC 내용을 입력해 주세요.';body.append(count);
-    f.append(btn('취소',finishEdit),btn('저장',()=>{if(!item.title.trim()||!item.text.trim()){notice('이름과 원문을 입력해 주세요.');return;}if(item.text.length>2000){notice('2,000자 이내로 입력해 주세요. 원문을 자동으로 자르지 않아요.');return;}if(item.room&&item.room!==room()){notice('채팅방이 변경됐어요.');return;}load();const previous=state.find(x=>x.id===item.id);const next={...item,title:item.title.trim(),category:clean(item.category).trim(),updated:Date.now()};if(commit([...state.filter(x=>x.id!==next.id),next])){syncEditedDraft(previous,next);if(category&&category!==next.category)category=next.category;finishEdit();queueChatColor(true);}},'primary'));
-    if(!storageOK)notice('저장소 읽기 실패: 기존 데이터 보호를 위해 저장을 중단했어요.');
+    f.append(btn('취소',finishEdit),btn('저장',async()=>{if(!item.title.trim()||!item.text.trim()){notice('이름과 원문을 입력해 주세요.');return;}if(item.text.length>2000){notice('2,000자 이내로 입력해 주세요. 원문을 자동으로 자르지 않아요.');return;}if(item.room&&item.room!==room()){notice('채팅방이 변경됐어요.');return;}const origin=currentRoot,r=room(),next={...item,title:item.title.trim(),category:clean(item.category).trim(),updated:Date.now()};
+      const controls=[...panel.querySelectorAll('button,input,textarea,select')];for(const c of controls)c.disabled=true;
+      try{
+        const saved=await commit(items=>({items:[...items.filter(x=>x.id!==next.id),next],previous:items.find(x=>x.id===next.id)}));
+        if(saved&&room()===r&&currentRoot===origin&&editing===item){syncEditedDraft(saved.previous,next);if(category&&category!==next.category)category=next.category;finishEdit();queueChatColor(true);}
+      }finally{for(const c of controls)c.disabled=false;}},'primary'));
+    if(!storageOK)notice(storageProblem+' 기존 데이터는 변경하지 않아요.');
     applyPanelSize();attachRoseScroll(panel,body);
   }
   // Keep the native items in their original order. The isolated Pocket button
@@ -1327,15 +1490,14 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     }
     return found?{...hint,...found}:hint;
   }
-  function saveHub(source){
+  async function saveHub(source){
     const item=findRecord(source)||source;
     if(!item.sourceId||!item.title||!item.text||!item.text.trim())return false;
-    if(item.text.length>2000){trace('over-limit',{length:item.text.length});toast('OOC 원문이 2,000자를 넘어 저장하지 않았어요.');return true;}
-    load();if(!storageOK){toast('포켓OOC 저장소를 읽지 못했어요.');return true;}
-    if(state.some(x=>!x.room&&x.sourceId===item.sourceId)){trace('already-saved');toast('이미 포켓OOC에 담긴 단축어예요.');return true;}
+    if(item.text.length>2000){trace('over-limit',{length:item.text.length});toast('OOC 원문이 2,000자를 넘어 저장하지 않았어요.');return 'blocked';}
     const data={id:uid(),title:item.title,description:str(item.description),author:str(item.author),sourceId:item.sourceId,text:item.text,nativeOriginal:{text:item.text},room:'',category:'',favorite:false,scene:'inherit',created:Date.now(),updated:Date.now()};
-    if(commit([...state,data])){trace('saved',{length:data.text.length});toast('포켓OOC에 담았어요.');if(currentRoot&&!editing)render();}else trace('storage-failed');
-    return true;
+    const saved=await commit(items=>items.some(x=>!x.room&&x.sourceId===item.sourceId)?{items,write:false,duplicate:true}:{items:[...items,data]});
+    if(!saved){trace('storage-failed');return 'blocked';}
+    toast(saved.duplicate?'이미 포켓OOC에 담긴 단축어예요.':'포켓OOC에 담았어요.');if(currentRoot&&!editing)render();return 'saved';
   }
   const dialogSel='[role="dialog"],dialog[open],[role="alertdialog"]';
   const labelText=v=>str(v).replace(/\*/g,'').replace(/\s+/g,' ').trim();
@@ -1404,13 +1566,10 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     close.click();trace('close-requested');return true;
   }
   function stopPreview(){const p=pendingPreview;pendingPreview=null;activeSelection=null;if(p){clearTimeout(p.timer);clearTimeout(p.timeout);p.observer?.disconnect();}return p;}
-  function saveVerified(source){
+  async function saveVerified(source){
     const item=findRecord(source)||source;
     if(!item.sourceId||!item.text||!item.text.trim())return 'missing';
-    const handled=saveHub(item);
-    if(!handled)return 'missing';
-    if(storageOK&&state.some(x=>!x.room&&x.sourceId===item.sourceId))return 'saved';
-    return 'blocked'; // no automatic close after a storage failure or an over-limit original
+    return (await saveHub(item))||'missing'; // Close only after a committed save.
   }
   // The native edit form is user-visible. Read only its current controls; never
   // modify the form, its public checkbox, native storage, or press native Save.
@@ -1439,15 +1598,12 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     if(!norm(name)||norm(name)!==norm(source.title)||norm(desc)!==norm(source.description)||!prompt.trim())return null;
     return {title:name.trim().replace(/^\/\s*/,''),description:desc,text:prompt};
   }
-  function saveOwnCopy(item){
+  async function saveOwnCopy(item){
     if(item.text.length>2000){toast('OOC 원문이 2,000자를 넘어 저장하지 않았어요.');return false;}
-    load();if(!storageOK){toast('포켓OOC 저장소를 읽지 못했어요.');return false;}
-    if(state.some(x=>!x.room&&!x.sourceId&&norm(x.title)===norm(item.title)&&x.text===item.text&&clean(x.description)===item.description)){
-      toast('이미 같은 원문이 포켓OOC에 담겨 있어요.');return true;
-    }
     const data={id:uid(),...item,author:'',sourceId:'',nativeOriginal:null,room:'',category:'',favorite:false,scene:'inherit',created:Date.now(),updated:Date.now()};
-    if(!commit([...state,data]))return false;
-    toast('내 단축어를 포켓OOC에 담았어요.');if(currentRoot&&!editing)render();return true;
+    const saved=await commit(items=>items.some(x=>!x.room&&!x.sourceId&&norm(x.title)===norm(item.title)&&x.text===item.text&&clean(x.description)===item.description)?{items,write:false,duplicate:true}:{items:[...items,data]});
+    if(!saved)return false;
+    toast(saved.duplicate?'이미 같은 원문이 포켓OOC에 담겨 있어요.':'내 단축어를 포켓OOC에 담았어요.');if(currentRoot&&!editing)render();return true;
   }
   function pocketOwnImport(ui){
     if(pendingPreview)return;
@@ -1470,27 +1626,33 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       checkPreview();
     },120);
   }
-  function checkOwnPreview(p,expired){
+  async function checkOwnPreview(p,expired){
     const dialogs=ownEditCandidates().filter(d=>!p.before.has(d));
     if(dialogs.length===1){
       const dialog=dialogs[0],item=ownEditValues(dialog,p.source);
       if(item){
         const cancel=[...dialog.querySelectorAll('button,[role="button"]')].filter(b=>visible(b)&&!b.disabled&&labelText(b.textContent)==='취소');
-        const saved=saveOwnCopy(item);stopPreview();
+        const saved=await saveOwnCopy(item);if(pendingPreview!==p||room()!==p.room)return;stopPreview();
         if(saved){if(cancel.length===1){try{cancel[0].click();}catch{toast('포켓OOC에 담았어요. 수정창은 직접 닫아 주세요.');}}else toast('포켓OOC에 담았어요. 수정창은 직접 닫아 주세요.');}
         return;
       }
     }
     if(expired||Date.now()-p.at>8500){stopPreview();toast('원문을 자동으로 확인하지 못했어요. 수정창이 열려 있다면 직접 닫아 주세요.');}
   }
-  function pocketImport(ui){
+  let importBusy=false;
+  async function pocketImport(ui){
+    if(importBusy)return;
     if(ui.kind==='own'){pocketOwnImport(ui);return;}
     const source=ui.source;
     if(pendingPreview)return;
     activeSelection=source;
     trace('selected',{titleKnown:!!source.title,descriptionKnown:!!source.description,authorKnown:!!source.author,idKnown:!!source.sourceId,cachedPrompt:!!findRecord(source),metadataCount:metadata.size,cacheCount:cache.size});
-    const direct=saveVerified(source);
-    if(direct!=='missing'){activeSelection=null;return;}
+    const candidate=findRecord(source)||source;
+    if(candidate.sourceId&&candidate.text&&candidate.text.trim()){
+      importBusy=true;
+      try{await saveVerified(candidate);}finally{importBusy=false;activeSelection=null;}
+      return;
+    }
     if(!source.title){activeSelection=null;toast('선택한 단축어를 확인하지 못했어요.');return;}
     const p={source,room:room(),before:new Set(infoCandidates()),at:Date.now(),saved:false,requested:false,checking:false};
     pendingPreview=p;toast('프롬프트 원문 확인 중…');
@@ -1509,13 +1671,13 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       checkPreview();
     },120);
   }
-  function checkPreview(expired=false){
+  async function checkPreview(expired=false){
     const p=pendingPreview;if(!p||!p.requested||p.checking)return;p.checking=true;
     try{
       if(p.room!==room()){stopPreview();return;}
-      if(p.kind==='own'){checkOwnPreview(p,expired);return;}
+      if(p.kind==='own'){await checkOwnPreview(p,expired);return;}
       const resolved=findRecord(p.source);
-      if(!p.saved&&resolved){const result=saveVerified(resolved);if(result==='saved')p.saved=true;else if(result==='blocked'){stopPreview();return;}}
+      if(!p.saved&&resolved){const result=await saveVerified(resolved);if(pendingPreview!==p||room()!==p.room)return;if(result==='saved')p.saved=true;else if(result==='blocked'){stopPreview();return;}}
       const source=p.source.sourceId?p.source:findRecord(p.source,metadata)||resolved||p.source;
       if(source.sourceId&&!activeSelection?.sourceId)activeSelection=source;
       const dialogs=infoCandidates().filter(d=>!p.before.has(d)&&visible(d));
@@ -1523,7 +1685,7 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       for(const d of dialogs){
         const result=infoDialog(d,source);if(!result)continue;
         if(!p.saved&&source.sourceId&&result.text.trim()){
-          trace('matched-info-original',{length:result.text.length});const status=saveVerified({...source,text:result.text});
+          trace('matched-info-original',{length:result.text.length});const status=await saveVerified({...source,text:result.text});if(pendingPreview!==p||room()!==p.room)return;
           if(status==='saved')p.saved=true;else if(status==='blocked'){stopPreview();return;}
         }
         if(p.saved){const closed=closeInfo(d);stopPreview();if(!closed)toast('포켓OOC에 담았어요. 정보창은 직접 닫아 주세요.');return;}
@@ -1627,7 +1789,18 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
   window.addEventListener('resize',queueLauncherSync,{passive:true});
   window.visualViewport?.addEventListener('resize',queueLauncherSync,{passive:true});
   setInterval(()=>{if(!document.hidden)syncSceneLauncher();},500);
-  addEventListener('popstate',queue);addEventListener('storage',e=>{if(e.key===KEY){load();queueChatColor(true);if(!editing)render();}});document.addEventListener('visibilitychange',queue);setInterval(()=>{if(!document.hidden&&(lastRoom!==room()||pendingPreview))queue();},750);
+  addEventListener('popstate',queue);
+  let archiveRefreshPending=false;
+  async function refreshArchive(){
+    if(archiveRefreshPending)return;archiveRefreshPending=true;
+    const before=JSON.stringify(state),wasOK=storageOK;
+    try{await load();if(before!==JSON.stringify(state)||wasOK!==storageOK){queueChatColor(true);if(!editing&&currentRoot?.querySelector('.compact-list'))renderAtScroll();}}
+    finally{archiveRefreshPending=false;}
+  }
+  try{archiveChannel=new BroadcastChannel(ARCHIVE_DB);archiveChannel.onmessage=()=>refreshArchive();}catch{}
+  addEventListener('storage',e=>{if(e.key===KEY)refreshArchive();});
+  window.addEventListener('focus',refreshArchive);
+  document.addEventListener('visibilitychange',()=>{queue();if(!document.hidden)refreshArchive();});setInterval(()=>{if(!document.hidden&&(lastRoom!==room()||pendingPreview))queue();},750);
   // Presentation only: color a complete known !alias on a rendered user
   // message. Never modify its text, its hidden OOC, the editor, or a native
   // slash command. A recognized local alias must match an item in Pocket.
@@ -1799,7 +1972,7 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     finally{clearTimeout(timeout);updateBusy=false;paintUpdateUI();}
   }
   const RELEASE_NOTES=[
-    ['🛠️ 단축어 삽입·표시 개선','크랙 단축어 삽입 시 / 중복 문제를 수정하고, 직접 등록한 OOC의 분홍색 표시를 개선했어요.']
+    ['🧸 저장 안정화','저장 공간 부족 시 보조 저장소를 이용하도록 개선했어요. 기존 OOC는 그대로 유지돼요.']
   ];
   const updateSeenKey=KEY+'.release.seen.'+VERSION;
   let releaseSeen=false,releaseOverlay=null,releaseRoom='',releaseStart=Date.now();
