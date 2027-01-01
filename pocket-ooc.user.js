@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🧸 포켓OOC
 // @namespace    local.crack.pocket-ooc
-// @version      0.1.6
+// @version      0.1.8
 // @description  랙시들만의 OOC 저장소 🧸💜
 // @updateURL    https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
 // @downloadURL  https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
@@ -60,11 +60,14 @@
     if(!v||typeof v!=='object'||typeof v._id!=='string'||typeof v.name!=='string'||!norm(v.name))return null;
     return {sourceId:v._id,title:v.name,description:str(v.description),author:str(v.nickname),text:str(v.prompt)};
   }
-  function collect(value,output=cache,limit=16000){
+  function collect(value,output=cache,limit=16000,includeMetadata=false){
     const q=[value],seen=new WeakSet();
     while(q.length&&limit--){const x=q.pop();if(!x||typeof x!=='object'||seen.has(x))continue;seen.add(x);const r=record(x);if(r){
       if(output===cache){const old=metadata.get(r.sourceId)||{};metadata.set(r.sourceId,{...old,...r,description:r.description||old.description||'',author:r.author||old.author||'',text:r.text||old.text||''});}
-      if(r.text.trim())output.set(r.sourceId,{...(metadata.get(r.sourceId)||{}),...r,description:r.description||metadata.get(r.sourceId)?.description||'',author:r.author||metadata.get(r.sourceId)?.author||''});
+      if(r.text.trim()||includeMetadata){
+        const prior=output.get(r.sourceId)||{},observed=metadata.get(r.sourceId)||{};
+        output.set(r.sourceId,{...observed,...prior,...r,description:r.description||prior.description||observed.description||'',author:r.author||prior.author||observed.author||'',text:r.text||prior.text||observed.text||''});
+      }
     }if(Array.isArray(x)){for(const v of x)q.push(v);}else for(const k of Object.keys(x)){const d=Object.getOwnPropertyDescriptor(x,k);if(d&&'value' in d&&d.value&&typeof d.value==='object')q.push(d.value);}}
     while(output.size>1000)output.delete(output.keys().next().value);
     while(metadata.size>8000)metadata.delete(metadata.keys().next().value);
@@ -110,7 +113,7 @@
   async function boot(){
   if (document.getElementById('pocket-ooc-host')) return;
   const KEY = 'crack.pocket.ooc.v1', POS = KEY + '.pos', PREF=KEY+'.pref', SIZE=KEY+'.size';
-  const VERSION='0.1.6', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
+  const VERSION='0.1.8', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
   const ICON_SIZE=34, DEFAULT_SIZE={w:320,h:390};
   let panelSize={...DEFAULT_SIZE};try{const p=JSON.parse(localStorage.getItem(SIZE)||'null');if(p&&Number.isFinite(p.w)&&Number.isFinite(p.h)&&p.w>0&&p.h>0)panelSize={w:Math.min(8192,p.w),h:Math.min(8192,p.h)};}catch{}
   let prefs={float:true,tab:true};try{const p=JSON.parse(localStorage.getItem(PREF)||'null');if(p&&typeof p.float==='boolean'&&typeof p.tab==='boolean'&&(p.float||p.tab))prefs=p;}catch{}
@@ -301,6 +304,85 @@
     });
   }
   await load();
+  // Portable, local-only OOC archive. No chat logs, site settings or credentials.
+  // Restoration always merges into the current authoritative archive.
+  const BACKUP_FORMAT='pocket-ooc-backup', BACKUP_SCHEMA=1, BACKUP_MAX_BYTES=32*1024*1024;
+  const backupOwn=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+  function backupRecord(value,index){
+    const bad=()=>{throw new Error('백업의 '+(index+1)+'번째 OOC 형식이 올바르지 않아요.');};
+    if(!value||typeof value!=='object'||Array.isArray(value))bad();
+    if(typeof value.id!=='string'||!value.id.trim()||typeof value.title!=='string'||!value.title.trim()||typeof value.text!=='string'||!value.text.trim()||value.text.length>2000)bad();
+    // Explicit fields avoid introducing arbitrary properties, including prototypes.
+    const item={id:value.id,title:value.title,text:value.text};
+    for(const key of ['description','author','sourceId','room','category','scene']){
+      if(!backupOwn(value,key))continue;
+      if(typeof value[key]!=='string'&&value[key]!==null)bad();
+      item[key]=value[key];
+    }
+    if(backupOwn(value,'favorite')){if(typeof value.favorite!=='boolean')bad();item.favorite=value.favorite;}
+    for(const key of ['created','updated']){
+      if(!backupOwn(value,key))continue;
+      if(typeof value[key]!=='number'||!Number.isFinite(value[key])||value[key]<0)bad();
+      item[key]=value[key];
+    }
+    if(backupOwn(value,'nativeOriginal')){
+      const original=value.nativeOriginal;
+      if(original===null)item.nativeOriginal=null;
+      else{
+        if(!original||typeof original!=='object'||Array.isArray(original)||typeof original.text!=='string'||!original.text.trim()||original.text.length>2000)bad();
+        item.nativeOriginal={text:original.text};
+      }
+    }
+    return item;
+  }
+  function backupItems(values){
+    if(!Array.isArray(values))throw new Error('올바른 포켓OOC 백업 파일이 아니에요.');
+    const checked=values.map(backupRecord),ids=new Set();
+    for(const item of checked){if(ids.has(item.id))throw new Error('백업 파일에 중복된 기록 ID가 있어요. 복원하지 않았어요.');ids.add(item.id);}
+    return checked;
+  }
+  function makeBackup(values,now=new Date()){
+    const payload={format:BACKUP_FORMAT,schema:BACKUP_SCHEMA,exportedAt:now.toISOString(),items:backupItems(values)};
+    const text=JSON.stringify(payload);
+    if(new Blob([text]).size>BACKUP_MAX_BYTES)throw new Error('백업 파일이 32MB를 넘어 저장하지 못했어요.');
+    return {text,name:'pocket-ooc-backup-'+now.toISOString().slice(0,19).replace(/[:T]/g,'-')+'.json',count:payload.items.length};
+  }
+  function parseBackup(text){
+    if(typeof text!=='string'||new Blob([text]).size>BACKUP_MAX_BYTES)throw new Error('32MB 이내의 백업 파일을 선택해 주세요.');
+    let data;try{data=JSON.parse(text.replace(/^\uFEFF/,''));}catch{throw new Error('파일을 읽지 못했어요. 포켓OOC 백업 JSON 파일인지 확인해 주세요.');}
+    if(!data||data.format!==BACKUP_FORMAT||data.schema!==BACKUP_SCHEMA)throw new Error('지원하지 않는 포켓OOC 백업 파일이에요.');
+    return backupItems(data.items);
+  }
+  const backupString=v=>typeof v==='string'?v:'';
+  const backupScope=v=>backupString(v.room);
+  function backupContentKey(v){
+    // Identical content in distinct rooms is NOT a duplicate. Nor are
+    // different local OOCs that happen to share a title.
+    const title=backupString(v.title).trim().replace(/^[/!]\s*/,'').normalize('NFC');
+    return JSON.stringify([backupScope(v),backupString(v.sourceId),title,backupString(v.text),backupString(v.description),backupString(v.author)]);
+  }
+  function mergeBackup(current,incoming){
+    // Existing IDs always win, even if the backup is older or edited.
+    // Match equivalent content only against existing records, one-for-one.
+    // This preserves distinct IDs/intentional duplicate copies in a backup
+    // when restoring into an empty archive, without multiplying them on retry.
+    const existingIds=new Set(current.map(item=>item.id));
+    const retainedIds=new Set(incoming.map(item=>item.id));
+    const equivalents=new Map();
+    for(const item of current){
+      if(retainedIds.has(item.id))continue;
+      const key=backupContentKey(item);
+      equivalents.set(key,(equivalents.get(key)||0)+1);
+    }
+    const added=[];let skipped=0;
+    for(const item of incoming){
+      if(existingIds.has(item.id)){skipped++;continue;}
+      const key=backupContentKey(item),n=equivalents.get(key)||0;
+      if(n){equivalents.set(key,n-1);skipped++;continue;}
+      added.push(item);
+    }
+    return {items:added.length?[...current,...added]:current,write:!!added.length,added:added.length,skipped};
+  }
   const css = `
 .scene-choice-overlay{position:absolute;inset:0;z-index:6;display:flex;align-items:center;justify-content:center;padding:8px;background:#60394755;overflow:auto;overscroll-behavior:contain}
 .scene-choice-card{display:flex;flex-direction:column;gap:6px;width:min(280px,100%);max-height:100%;overflow:auto;padding:12px;border-radius:16px;background:#fff8fa;border:1px solid #e9bdcc;box-shadow:0 5px 20px #60394725}
@@ -345,6 +427,7 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
 .compact-title-row{display:flex;gap:5px;align-items:baseline;min-width:0}
 .compact-title-row h3{flex:1;min-width:0}
 .compact-length{flex:none;font-size:10px;line-height:1.15;font-weight:500;white-space:nowrap;color:#98687a;font-variant-numeric:tabular-nums}
+.pocket-backup{display:flex;flex-direction:column;gap:9px}.backup-card{display:flex;flex-direction:column;gap:7px;background:#fff;border:1px solid #efd0dc;border-radius:12px;padding:11px}.backup-card strong{font-size:14px;color:#754354}.backup-card p{margin:0;font-size:12px;color:#754354;line-height:1.5;overflow-wrap:anywhere}.backup-title{display:flex;align-items:center;justify-content:space-between;gap:6px}.backup-title .backup-refresh{font-size:11px;min-height:27px;padding:3px 7px}.backup-actions{display:flex;gap:6px;flex-wrap:wrap}.backup-actions button{flex:1 1 90px;font-size:12px}.backup-card .backup-count{font-weight:600;color:#a25473;background:#f9e4eb;padding:7px;border-radius:8px}.backup-preview{display:flex;flex-direction:column;gap:7px;border:1px solid #efd0dc;background:#fff8fa;border-radius:10px;padding:9px}.backup-card .backup-filename{font-weight:600;overflow-wrap:anywhere}.backup-card .backup-status:empty{display:none}.backup-card .backup-status{color:#98687a}.backup-private{font-size:11px;color:#98687a;line-height:1.55;margin:0 2px;overflow-wrap:anywhere}
 .guide-entry{margin-bottom:9px;width:100%;text-align:left;font-weight:600;color:#754354;background:#f9e4eb}
 .pocket-guide{display:flex;flex-direction:column;gap:9px}
 .guide-section{background:#fff;border:1px solid #efd0dc;border-radius:12px;padding:10px}
@@ -1269,7 +1352,7 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     const head=panel?.querySelector('.head');
     if(head)head.replaceChildren(el('strong','🧸 포켓OOC'),el('small',VERSION),btn('닫기',close));
     panel?.querySelector('[data-pocket-update-banner]')?.remove();body.replaceChildren();
-    body.append(btn('📖 이용안내',()=>showGuide(body),'guide-entry'),updateCard());
+    body.append(btn('📖 이용안내',()=>showGuide(body),'guide-entry'),btn('📦 보관함 백업',()=>showBackup(body),'guide-entry'),updateCard());
     const sceneCard=sceneStatusCard(),sceneRow=el('label',undefined,'scene-link-toggle'),sceneToggle=el('input');
     sceneToggle.type='checkbox';sceneToggle.checked=sceneLinkPromptEnabled();
     sceneToggle.onchange=()=>{
@@ -1282,6 +1365,121 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       const line=el('label',undefined,'row'),c=el('input');c.type='checkbox';c.style.width='auto';c.checked=prefs[key];c.onchange=()=>{if(!c.checked&&!prefs[key==='float'?'tab':'float']){c.checked=true;notice('접근 방식은 하나 이상 켜 두어야 해요.');return;}const next={...prefs,[key]:c.checked};try{localStorage.setItem(PREF,JSON.stringify(next));prefs=next;}catch{c.checked=prefs[key];notice('설정을 저장하지 못했어요.');return;}scan();};line.append(c,document.createTextNode(label));body.append(line);
     }
     body.append(btn('돌아가기',render));
+  }
+  // File operations are initiated by the user and remain on this device.
+  function saveBackupFile(snapshot){
+    const url=URL.createObjectURL(new Blob([snapshot.text],{type:'application/json;charset=utf-8'}));
+    const a=el('a');a.href=url;a.download=snapshot.name;a.style.display='none';
+    document.body.append(a);try{a.click();}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+  }
+  function backupFileObject(snapshot){
+    if(typeof File!=='function')return null;
+    return new File([snapshot.text],snapshot.name,{type:'application/json'});
+  }
+  function readableBackupFile(file){
+    if(typeof file.text==='function')return file.text();
+    return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('파일을 읽지 못했어요.'));reader.readAsText(file);});
+  }
+  function showBackup(body){
+    if(editing){notice('편집을 완료한 뒤 백업해 주세요.');return;}
+    // The file picker may blur the chat composer and dismiss its slash popup.
+    // Keep this screen in Pocket's independent floating panel instead.
+    if(mode==='inline'){open('float');body=currentRoot?.querySelector('.body');if(!body)return;}
+    const panel=body.closest('.panel'),head=panel?.querySelector('.head');if(!panel||!head)return;
+    panel.querySelector('.float-tools')?.remove();panel.classList.remove('float-list');
+    panel.querySelector('[data-pocket-update-banner]')?.remove();
+    head.replaceChildren(el('strong','📦 보관함 백업'),btn('설정',()=>showSettings(body)),btn('닫기',close));
+    body.scrollTop=0;body.replaceChildren();notice('');
+    const view=el('div',undefined,'pocket-backup'),origin=currentRoot;
+    const alive=()=>currentRoot===origin&&view.isConnected;
+    const exportCard=el('section',undefined,'backup-card'),importCard=el('section',undefined,'backup-card');
+    const count=el('p','보관함 확인 중…','backup-count'),exportStatus=el('p','','backup-status');
+    exportStatus.setAttribute('role','status');
+    const exportActions=el('div',undefined,'backup-actions');
+    let ready=false,working=false,incoming=null,selection=0,preparing=0;
+    const exportButton=btn('백업 파일 저장',()=>{
+      if(!ready||working||!storageOK||!alive())return;
+      try{saveBackupFile(makeBackup(state));exportStatus.textContent='파일 저장을 요청했어요. 다운로드 또는 파일 앱을 확인해 주세요.';}
+      catch(e){exportStatus.textContent=e?.message||'백업 파일 저장에 실패했어요.';}
+    },'primary');
+    const shareButton=btn('파일 공유',async()=>{
+      if(!ready||working||!storageOK||!alive())return;
+      try{
+        const file=backupFileObject(makeBackup(state));
+        if(!file||!navigator.canShare?.({files:[file]})||typeof navigator.share!=='function')throw new Error('이 브라우저에서는 파일 공유를 지원하지 않아요.');
+        await navigator.share({files:[file]});
+        if(alive())exportStatus.textContent='공유가 완료됐어요.';
+      }catch(e){if(alive()&&e?.name!=='AbortError')exportStatus.textContent=e?.message||'파일 공유에 실패했어요.';}
+    });
+    shareButton.hidden=true;exportButton.disabled=true;shareButton.disabled=true;
+    const refreshButton=btn('새로고침',()=>prepareExport(),'backup-refresh');
+    const exportTitle=el('div',undefined,'backup-title');exportTitle.append(el('strong','백업하기'),refreshButton);
+    exportActions.append(exportButton,shareButton);
+    exportCard.append(exportTitle,el('p','공용·모든 채팅방의 OOC를 하나의 JSON 파일로 저장해요.'),count,exportActions,exportStatus);
+    const fileInput=el('input');fileInput.type='file';fileInput.accept='.json,application/json';fileInput.hidden=true;fileInput.setAttribute('aria-label','포켓OOC 백업 파일 선택');
+    const choose=btn('백업 파일 선택',()=>{if(!working&&alive()){fileInput.value='';fileInput.click();}});
+    const preview=el('div',undefined,'backup-preview');preview.hidden=true;
+    const filename=el('p','','backup-filename'),counts=el('p','','backup-count'),result=el('p','','backup-status');result.setAttribute('role','status');
+    const restore=btn('복원하기',async()=>{
+      if(!incoming||working||!alive()||!storageOK)return;
+      const chosen=incoming;working=true;syncButtons();result.textContent='보관함에 추가하는 중…';
+      // Re-evaluate duplicates under the existing archive's serialized commit.
+      const outcome=await commit(items=>mergeBackup(items,chosen));
+      working=false;
+      if(outcome){
+        queueChatColor(true);
+        const message=outcome.added+'개 복원 완료 · '+outcome.skipped+'개 건너뜀';
+        toast(message);
+        if(alive()){incoming=null;preview.hidden=true;result.textContent=message;await prepareExport();}
+      }else if(alive()){result.textContent='복원하지 못했어요. 기존 보관함은 유지되며 다시 시도할 수 있어요.';await prepareExport();}
+      if(alive())syncButtons();
+    },'primary');
+    const discard=btn('취소',()=>{if(working)return;selection++;incoming=null;preview.hidden=true;fileInput.value='';result.textContent='';syncButtons();});
+    const previewActions=el('div',undefined,'backup-actions');previewActions.append(discard,restore);
+    preview.append(filename,counts,el('p','이미 있는 OOC는 수정하거나 덮어쓰지 않아요. 채팅방별 OOC는 기존 채팅방에 복원돼요.'),previewActions);
+    importCard.append(el('strong','복원하기'),el('p','이전에 저장한 포켓OOC 백업 파일을 불러와요.'),choose,fileInput,preview,result);
+    view.append(exportCard,importCard,el('p','백업 파일에는 OOC 원문과 채팅방 구분 정보가 들어 있어요. 암호화되지 않으니 개인적으로 보관해 주세요.','backup-private'));
+    body.append(view);
+    function updatePreview(){
+      if(!incoming)return;
+      if(!storageOK){counts.textContent='현재 보관함을 읽지 못했어요.';return;}
+      const plan=mergeBackup(state,incoming);
+      counts.textContent=incoming.length+'개 중 '+plan.added+'개 추가 · '+plan.skipped+'개 건너뜀';
+    }
+    function syncButtons(){
+      exportButton.disabled=!ready||!storageOK||working;shareButton.disabled=exportButton.disabled;
+      refreshButton.disabled=working;choose.disabled=working;discard.disabled=working;
+      restore.disabled=working||!incoming||!storageOK||!mergeBackup(state,incoming).added;
+    }
+    async function prepareExport(){
+      const token=++preparing;ready=false;syncButtons();count.textContent='보관함 확인 중…';
+      if(!await load()){
+        if(alive()&&token===preparing){count.textContent=storageProblem||'보관함을 읽지 못했어요.';updatePreview();syncButtons();}
+        return;
+      }
+      if(!alive()||token!==preparing)return;
+      try{
+        const snapshot=makeBackup(state);
+        const globalCount=state.filter(x=>!x.room).length;
+        count.textContent='전체 '+snapshot.count+'개 · 공용 '+globalCount+'개 · 방별 '+(snapshot.count-globalCount)+'개';
+        ready=true;
+        try{const file=backupFileObject(snapshot);shareButton.hidden=!(file&&navigator.share&&navigator.canShare?.({files:[file]}));}catch{shareButton.hidden=true;}
+      }catch(e){count.textContent=e?.message||'백업을 준비하지 못했어요.';shareButton.hidden=true;}
+      updatePreview();syncButtons();
+    }
+    fileInput.addEventListener('change',async()=>{
+      const file=fileInput.files?.[0];if(!file||working||!alive())return;
+      const token=++selection;incoming=null;preview.hidden=true;working=true;result.textContent='파일 확인 중…';syncButtons();
+      try{
+        if(file.size>BACKUP_MAX_BYTES)throw new Error('32MB 이내의 백업 파일을 선택해 주세요.');
+        const parsed=parseBackup(await readableBackupFile(file));
+        if(!await load())throw new Error(storageProblem||'현재 보관함을 읽지 못했어요.');
+        if(!alive()||token!==selection)return;
+        incoming=parsed;filename.textContent=file.name;preview.hidden=false;updatePreview();result.textContent=parsed.length?'복원 내용을 확인해 주세요.':'빈 보관함 백업이에요.';
+      }catch(e){if(alive()&&token===selection){incoming=null;preview.hidden=true;result.textContent=e?.message||'백업 파일을 확인하지 못했어요.';}}
+      finally{working=false;if(alive()&&token===selection)syncButtons();}
+    });
+    syncButtons();prepareExport();
   }
   function showGuide(body){
     const panel=body.closest('.panel'),head=panel?.querySelector('.head');
@@ -1322,6 +1520,7 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     ],'테스트 중 삐이퍼·울랄라에서 종종 평범한 일상 OOC도 검열 안내와 함께 중단된 사례가 있어 이 옵션을 유지하도록 했어요. 서비스의 안전 정책 자체가 해제되거나 응답이 보장되는 것은 아니에요.');
     section('🔒 데이터 보관',[
       'OOC는 현재 브라우저에 저장돼요. 기본 저장 공간이 부족하면 보조 저장소를 이용해요.',
+      '설정 → 보관함 백업에서 모든 OOC를 JSON 파일로 저장하거나 복원할 수 있어요. 기존 OOC는 덮어쓰지 않아요.',
       '기기 간 자동 동기화는 지원하지 않아요.',
       '브라우저의 사이트 데이터를 삭제하면 저장한 OOC가 사라질 수 있어요.'
     ]);
@@ -1460,39 +1659,84 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
   for(const event of ['pointerdown','pointerup','pointercancel','pointermove','mousedown','mouseup','touchstart','touchend','touchcancel','click','dblclick','keydown','keyup','contextmenu']){
     window.addEventListener(event,captureOwn,{capture:true,passive:false});
   }
+  const publicSourceId=id=>typeof id==='string'&&/^[a-f0-9]{24}$/i.test(id);
+  const fieldNorm=v=>str(v).normalize('NFC').replace(/\s+/g,' ').trim();
+  const titleNorm=v=>fieldNorm(v).replace(/^\/\s*/,'');
+  // Collect read-only records from the selected row/modal's React data.
+  // Search rows may contain IDs and summaries but no prompt yet.
+  function reactRecords(node,output,parents=3,depth=4){
+    for(let n=node,i=0;n&&i<parents&&!n.matches(POP);n=n.parentElement,i++){
+      for(const key of Object.keys(n)){
+        if(key.startsWith('__reactProps$'))collect(n[key],output,120,true);
+        if(key.startsWith('__reactFiber$')){let f=n[key];for(let j=0;f&&j<depth;j++,f=f.return)collect(f.memoizedProps,output,120,true);}
+      }
+    }
+    return output;
+  }
+  function rowHubHint(textCol){
+    const lines=(textCol?.innerText||'').split('\n').map(x=>x.trim()).filter(Boolean);
+    // A real badge is a separate visible node, not part of a shortcut name.
+    const nodes=[...textCol?.querySelectorAll('span,div')||[]];
+    const hasHubBadge=nodes.some(n=>!n.children.length&&fieldNorm(n.textContent)==='허브');
+    let title=lines[0]||'',rest=lines.slice(1);
+    if(hasHubBadge){
+      if(/\s+허브$/.test(title)){
+        const name=title.replace(/\s+허브$/,'').trim();
+        if(nodes.some(n=>!n.children.length&&titleNorm(n.textContent)===titleNorm(name)))title=name;
+      }
+      else if(rest[0]==='허브'&&rest.length>=3)rest.shift();
+    }
+    const description=rest[0]||'';
+    const author=(rest[1]||'').split(/[·•]/)[0].trim();
+    // Some rows include an avatar or decoration in the author's line.
+    // Only exact leaf labels on that line can be used, not substring guesses.
+    const authorLabels=nodes.filter(n=>!n.children.length).map(n=>fieldNorm(n.textContent))
+      .filter(x=>x&&x!==fieldNorm(title)&&x!==fieldNorm(description)&&fieldNorm(author).endsWith(x)&&!/[\p{L}\p{N}]/u.test(fieldNorm(author).slice(0,fieldNorm(author).length-x.length))&&x!=='허브');
+    return {title,description,author,authorLabels:[...new Set(authorLabels)]};
+  }
+  function matchesPublic(record,hint){
+    return publicSourceId(record?.sourceId)&&!!hint.title&&titleNorm(record.title)===titleNorm(hint.title)
+      &&fieldNorm(record.description)===fieldNorm(hint.description)
+      &&(!hint.author||fieldNorm(record.author)===fieldNorm(hint.author)||hint.authorLabels?.includes(fieldNorm(record.author)))
+      &&!!(hint.description||hint.author);
+  }
+  function mergePublicRecords(...maps){
+    const combined=new Map();
+    for(const map of maps)for(const r of map?.values()||[]){
+      if(!publicSourceId(r.sourceId))continue;
+      const old=combined.get(r.sourceId)||{};
+      combined.set(r.sourceId,{...old,...r,description:r.description||old.description||'',author:r.author||old.author||'',text:r.text||old.text||''});
+    }
+    return combined;
+  }
+  function resolveHubSource(hint,extra){
+    const records=mergePublicRecords(hint.rowRecords,metadata,cache,extra);
+    if(publicSourceId(hint.sourceId)){
+      const known=records.get(hint.sourceId);
+      // A selected ID is never silently exchanged for a same-name shortcut.
+      return known&&matchesPublic(known,hint)?{...hint,...known}:hint;
+    }
+    const matches=[...records.values()].filter(r=>matchesPublic(r,hint));
+    return matches.length===1?{...hint,...matches[0]}:hint;
+  }
   function sourceFrom(action){
-    // F12: the virtualized list has data-item-index rows; the action wrapper and
-    // the text column are siblings in the row. Never use a guessed command ID attribute.
     const row=action.parentElement;
     const textCol=[...row?.children||[]].find(n=>n!==action&&!n.contains(action));
     const lines=(textCol?.innerText||'').split('\n').map(x=>x.trim()).filter(Boolean);
-    const title=lines[0]||'';
-    const description=lines[1]||'';
-    const author=(lines[2]||'').split(/[·•]/)[0].trim();
     const tab=action.closest(POP)?.querySelector('[role="tab"][aria-selected="true"],[role="tab"][data-state="active"]');
     const nativeTab=(tab?.textContent||'').trim();
-    const hint={at:Date.now(),title,description,author,sourceId:'',text:'',nativeTab,ownHint:{title,description}};
-    // My shortcuts must be read from their own editable form, never a same-name hub record.
-    if(!title||nativeTab==='내 단축어')return hint;
-    const candidates=new Map();
-    for(let n=row,i=0;n&&i<3&&!n.matches(POP);n=n.parentElement,i++){
-      for(const key of Object.keys(n)){
-        if(key.startsWith('__reactProps$'))collect(n[key],candidates,100);
-        if(key.startsWith('__reactFiber$')){let f=n[key];for(let j=0;f&&j<4;j++,f=f.return)collect(f.memoizedProps,candidates,100);}
-      }
-    }
-    // If the metadata is unambiguous, preserve its exact ID and raw values.
-    let found=findRecord(hint,candidates)||findRecord(hint,metadata)||findRecord(hint);
-    if(!found&&hint.description&&hint.author){
-      const rowText=norm(textCol?.innerText||'');
-      const matching=[...metadata.values()].filter(x=>norm(x.title)===norm(hint.title)&&norm(x.description)===norm(hint.description)&&x.author&&rowText.includes(norm(x.author)));
-      if(matching.length===1){found=matching[0];trace('row-badge-normalized');}
-    }
-    return found?{...hint,...found}:hint;
+    const ownHint={title:lines[0]||'',description:lines[1]||''};
+    const hint={at:Date.now(),...rowHubHint(textCol),sourceId:'',text:'',nativeTab,ownHint};
+    if(!hint.title||nativeTab==='내 단축어')return hint;
+    hint.rowRecords=reactRecords(row,new Map());
+    return resolveHubSource(hint);
+  }
+  function sourceKey(source){
+    return JSON.stringify([titleNorm(source?.title),fieldNorm(source?.description),fieldNorm(source?.author),source?.sourceId||'',source?.triggerId||'']);
   }
   async function saveHub(source){
-    const item=findRecord(source)||source;
-    if(!item.sourceId||!item.title||!item.text||!item.text.trim())return false;
+    const item=source;
+    if(!publicSourceId(item.sourceId)||!item.title||!item.text||!item.text.trim())return false;
     if(item.text.length>2000){trace('over-limit',{length:item.text.length});toast('OOC 원문이 2,000자를 넘어 저장하지 않았어요.');return 'blocked';}
     const data={id:uid(),title:item.title,description:str(item.description),author:str(item.author),sourceId:item.sourceId,text:item.text,nativeOriginal:{text:item.text},room:'',category:'',favorite:false,scene:'inherit',created:Date.now(),updated:Date.now()};
     const saved=await commit(items=>items.some(x=>!x.room&&x.sourceId===item.sourceId)?{items,write:false,duplicate:true}:{items:[...items,data]});
@@ -1549,11 +1793,11 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
     const inputs=[...dialog.querySelectorAll('input:not([type="hidden"])')];
     if(inputs.length===2){name=name??rawValue(inputs[0]);desc=desc??rawValue(inputs[1]);}
     const areas=[...dialog.querySelectorAll('textarea,[contenteditable="true"],pre')];if(prompt===null&&areas.length===1)prompt=rawValue(areas[0]);
-    const titleOK=typeof name==='string'&&norm(name)===norm(source.title),descOK=typeof desc==='string'&&norm(desc)===norm(source.description);
+    const titleOK=typeof name==='string'&&titleNorm(name)===titleNorm(source.title),descOK=typeof desc==='string'&&fieldNorm(desc)===fieldNorm(source.description);
     trace('info-fields',{titleFound:name!==null,titleMatch:titleOK,descriptionFound:desc!==null,descriptionMatch:descOK,promptLength:typeof prompt==='string'?prompt.length:0,controls:{inputs:inputs.length,areas:areas.length}});
     if(!titleOK||!descOK)return null;
     const raw=typeof prompt==='string'&&norm(prompt)!==norm(name)&&norm(prompt)!==norm(desc)?prompt:'';
-    return {dialog,text:raw};
+    return {dialog,text:raw,name,description:desc};
   }
   function closeInfo(dialog){
     const buttons=[...dialog.querySelectorAll('button,[role="button"]')];
@@ -1567,8 +1811,8 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
   }
   function stopPreview(){const p=pendingPreview;pendingPreview=null;activeSelection=null;if(p){clearTimeout(p.timer);clearTimeout(p.timeout);p.observer?.disconnect();}return p;}
   async function saveVerified(source){
-    const item=findRecord(source)||source;
-    if(!item.sourceId||!item.text||!item.text.trim())return 'missing';
+    const item=source;
+    if(!publicSourceId(item.sourceId)||!item.text||!item.text.trim())return 'missing';
     return (await saveHub(item))||'missing'; // Close only after a committed save.
   }
   // The native edit form is user-visible. Read only its current controls; never
@@ -1643,18 +1887,18 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
   async function pocketImport(ui){
     if(importBusy)return;
     if(ui.kind==='own'){pocketOwnImport(ui);return;}
-    const source=ui.source;
     if(pendingPreview)return;
+    const source=resolveHubSource(ui.source);
     activeSelection=source;
     trace('selected',{titleKnown:!!source.title,descriptionKnown:!!source.description,authorKnown:!!source.author,idKnown:!!source.sourceId,cachedPrompt:!!findRecord(source),metadataCount:metadata.size,cacheCount:cache.size});
-    const candidate=findRecord(source)||source;
-    if(candidate.sourceId&&candidate.text&&candidate.text.trim()){
+    const candidate=source;
+    if(publicSourceId(candidate.sourceId)&&candidate.text&&candidate.text.trim()){
       importBusy=true;
       try{await saveVerified(candidate);}finally{importBusy=false;activeSelection=null;}
       return;
     }
     if(!source.title){activeSelection=null;toast('선택한 단축어를 확인하지 못했어요.');return;}
-    const p={source,room:room(),before:new Set(infoCandidates()),at:Date.now(),saved:false,requested:false,checking:false};
+    const p={source,room:room(),before:new Set(infoCandidates().filter(visible)),at:Date.now(),saved:false,requested:false,checking:false};
     pendingPreview=p;toast('프롬프트 원문 확인 중…');
     // v0.0.5's original read-only view.click() path. No native save click.
     p.timer=setTimeout(()=>{
@@ -1671,26 +1915,52 @@ input,select,textarea{background:white;color:#603947;border:1px solid #e9c5d2;bo
       checkPreview();
     },120);
   }
+  function recoverPreviewSource(dialog,result,source){
+    if(publicSourceId(source.sourceId)||!result.text.trim())return source;
+    const records=reactRecords(dialog,new Map(),1,4);
+    const controls=[...dialog.querySelectorAll('input:not([type="hidden"]),textarea,[contenteditable="true"],[role="textbox"],pre')].slice(0,6);
+    for(const node of controls)reactRecords(node,records,1,4);
+    // Do not bind any unrelated or merely similarly named record. The
+    // selected row's identity AND the displayed body must all match.
+    const possible=[...mergePublicRecords(source.rowRecords,metadata,cache,records).values()].filter(r=>matchesPublic(r,source));
+    const exact=possible.filter(r=>r.text===result.text);
+    // If another same-identity record has an as-yet unread body, don't assume
+    // that the one record with text must be the selected one.
+    if(exact.length!==1||possible.some(r=>r.sourceId!==exact[0].sourceId&&!r.text.trim()))return source;
+    return {...source,...exact[0]};
+  }
   async function checkPreview(expired=false){
     const p=pendingPreview;if(!p||!p.requested||p.checking)return;p.checking=true;
     try{
       if(p.room!==room()){stopPreview();return;}
       if(p.kind==='own'){await checkOwnPreview(p,expired);return;}
-      const resolved=findRecord(p.source);
-      if(!p.saved&&resolved){const result=await saveVerified(resolved);if(pendingPreview!==p||room()!==p.room)return;if(result==='saved')p.saved=true;else if(result==='blocked'){stopPreview();return;}}
-      const source=p.source.sourceId?p.source:findRecord(p.source,metadata)||resolved||p.source;
-      if(source.sourceId&&!activeSelection?.sourceId)activeSelection=source;
-      const dialogs=infoCandidates().filter(d=>!p.before.has(d)&&visible(d));
-      if(dialogs.length&&!p.sawDialog){p.sawDialog=true;trace('new-dialog',{count:dialogs.length});}
-      for(const d of dialogs){
-        const result=infoDialog(d,source);if(!result)continue;
-        if(!p.saved&&source.sourceId&&result.text.trim()){
-          trace('matched-info-original',{length:result.text.length});const status=await saveVerified({...source,text:result.text});if(pendingPreview!==p||room()!==p.room)return;
-          if(status==='saved')p.saved=true;else if(status==='blocked'){stopPreview();return;}
+      let source=resolveHubSource(p.source);
+      if(publicSourceId(source.sourceId)){p.source=source;activeSelection=source;}
+      const all=infoCandidates().filter(d=>!p.before.has(d)&&visible(d));
+      if(all.length)p.sawDialog=true;
+      const matched=all.map(d=>infoDialog(d,source)).filter(Boolean);
+      const matches=matched.filter(m=>!matched.some(other=>other!==m&&m.dialog.contains(other.dialog)));
+      if(matches.length===1){
+        const result=matches[0],d=result.dialog;p.matchedDialog=true;
+        if(result.text.trim())p.sawText=true;
+        source=recoverPreviewSource(d,result,source);
+        if(publicSourceId(source.sourceId)){
+          p.source=source;activeSelection=source;
+          const body=result.text.trim()?result.text:(source.text||'');
+          if(body.trim()){
+            const status=await saveVerified({...source,text:body});
+            if(pendingPreview!==p||room()!==p.room)return;
+            if(status==='saved'){
+              const closed=closeInfo(d);stopPreview();if(!closed)toast('포켓OOC에 담았어요. 정보창은 직접 닫아 주세요.');return;
+            }
+            if(status==='blocked'){stopPreview();return;}
+          }
         }
-        if(p.saved){const closed=closeInfo(d);stopPreview();if(!closed)toast('포켓OOC에 담았어요. 정보창은 직접 닫아 주세요.');return;}
       }
-      if(expired||Date.now()-p.at>8500){trace('finished',{saved:p.saved,newDialogs:dialogs.length,idKnown:!!source.sourceId,cacheMatched:!!resolved});stopPreview();if(!p.saved)toast('원문을 자동으로 확인하지 못했어요.');}
+      if(expired||Date.now()-p.at>8500){
+        const diagnostic=!p.sawDialog?'정보창 확인 실패 (DIALOG)':!p.matchedDialog?'단축어 이름·설명 확인 실패 (MATCH)':!publicSourceId(source.sourceId)?'단축어 원본 ID 확인 실패 (ID)':!p.sawText?'프롬프트 본문 확인 실패 (TEXT)':'단축어 확인 실패 (CHECK)';
+        stopPreview();toast(diagnostic);
+      }
     }finally{p.checking=false;}
   }
   onObserved=()=>checkPreview();
@@ -1774,7 +2044,7 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
   }
   function captureSource(e){
     const a=e.composedPath().find(n=>n instanceof Element&&n.matches(ACTION));
-    if(a&&a.closest(POP)){const next=sourceFrom(a);next.triggerId=a.querySelector('button[aria-label="더보기"]')?.id||'';if(importUI&&(norm(importUI.source.title)!==norm(next.title)||importUI.source.triggerId!==next.triggerId))removeImportUI();if(pendingPreview&&norm(next.title)!==norm(pendingPreview.source.title))stopPreview();menuSource=next;queue();}
+    if(a&&a.closest(POP)){const next=sourceFrom(a);next.triggerId=a.querySelector('button[aria-label="더보기"]')?.id||'';if(importUI&&sourceKey(importUI.source)!==sourceKey(next))removeImportUI();if(pendingPreview&&(pendingPreview.kind==='own'?norm(next.title)!==norm(pendingPreview.source.title):sourceKey(next)!==sourceKey(pendingPreview.source)))stopPreview();menuSource=next;queue();}
   }
   window.addEventListener('pointerdown',captureSource,true);
   window.addEventListener('click',captureSource,true);
@@ -1972,7 +2242,8 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     finally{clearTimeout(timeout);updateBusy=false;paintUpdateUI();}
   }
   const RELEASE_NOTES=[
-    ['🧸 저장 안정화','저장 공간 부족 시 보조 저장소를 이용하도록 개선했어요. 기존 OOC는 그대로 유지돼요.']
+    ['🧸 단축어 담기 오류 수정','채팅 입력창의 자동검색 결과에서도 포켓OOC에 단축어를 담을 수 있도록 수정했어요.'],
+    ['📦 보관함 백업','모든 OOC를 파일로 백업하고 복원할 수 있어요. 기존 OOC는 덮어쓰지 않고 중복은 건너뛰어요.']
   ];
   const updateSeenKey=KEY+'.release.seen.'+VERSION;
   let releaseSeen=false,releaseOverlay=null,releaseRoom='',releaseStart=Date.now();
