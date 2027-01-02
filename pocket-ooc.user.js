@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🧸 포켓OOC
 // @namespace    local.crack.pocket-ooc
-// @version      0.1.8
+// @version      0.1.9
 // @description  랙시들만의 OOC 저장소 🧸💜
 // @updateURL    https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
 // @downloadURL  https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js
@@ -113,7 +113,7 @@
   async function boot(){
   if (document.getElementById('pocket-ooc-host')) return;
   const KEY = 'crack.pocket.ooc.v1', POS = KEY + '.pos', PREF=KEY+'.pref', SIZE=KEY+'.size';
-  const VERSION='0.1.8', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
+  const VERSION='0.1.9', UPDATE_URL='https://raw.githubusercontent.com/qwerty1816/-OOC/main/pocket-ooc.user.js';
   const ICON_SIZE=34, DEFAULT_SIZE={w:320,h:390};
   let panelSize={...DEFAULT_SIZE};try{const p=JSON.parse(localStorage.getItem(SIZE)||'null');if(p&&Number.isFinite(p.w)&&Number.isFinite(p.h)&&p.w>0&&p.h>0)panelSize={w:Math.min(8192,p.w),h:Math.min(8192,p.h)};}catch{}
   let prefs={float:true,tab:true};try{const p=JSON.parse(localStorage.getItem(PREF)||'null');if(p&&typeof p.float==='boolean'&&typeof p.tab==='boolean'&&(p.float||p.tab))prefs=p;}catch{}
@@ -136,8 +136,8 @@
   let pendingPreview=null, hiddenNative=[], editReturn=null, scrollCleanup=null;
   let inlinePopup=null,inlineTabs=null,inlineChain=[],inlineFitKey='';
   // Normal archives keep their original LocalStorage format and location.
-  // Only a failed quota-limited write may activate the dedicated fallback.
-  // A tiny non-array marker deliberately makes older builds read-only.
+  // On a failed native write, a verified IndexedDB record is authoritative,
+  // even if the original storage cannot accept a marker.
   const ARCHIVE_DB='crack.pocket.ooc.fallback.v1', ARCHIVE_STORE='archive', ARCHIVE_ID='items', ARCHIVE_MARK='0';
   let storageOK=false,state=[],scope='all',search='',category='',favorite=false,sort='recent',editing=null,currentRoot=null,mode='float',lastRoom=room(),menuSource=null;
   let storageProblem='',archiveQueue=Promise.resolve(),archiveChannel=null;
@@ -214,90 +214,73 @@
   }
   function accepted(items){state=items;storageOK=true;storageProblem='';}
   function announceArchive(){try{archiveChannel?.postMessage('changed');}catch{}}
-  async function readFallback(){
-    const db=await openArchive();
-    try{return await archiveTransaction(db,false,value=>fallbackRecord(value).items);}
-    finally{db.close();}
+  function nativeWriteFailure(error){return quotaFailure(error)||['SecurityError','NotAllowedError','UnknownError','InvalidStateError'].includes(error?.name);}
+  function activeArchive(value,current){
+    if(current.raw===ARCHIVE_MARK)return fallbackRecord(value);
+    if(value?.committed===true){
+      const record=fallbackRecord(value);
+      if(!(record.base===null||typeof record.base==='string'))throw archiveError('DataError','Invalid fallback authority');
+      if(record.base!==current.raw)throw archiveError('ConflictError','Original archive changed after fallback');
+      return record;
+    }
+    return null;
   }
-  async function saveFallback(db,change){
-    return archiveTransaction(db,true,(value,store)=>{
-      if(localStorage.getItem(KEY)!==ARCHIVE_MARK)throw archiveError('ConflictError','Fallback marker changed');
-      const current=fallbackRecord(value),outcome=change(current.items);
-      const items=validArchive(outcome.items);
-      if(outcome.write!==false)store.put({ticket:current.ticket,items},ARCHIVE_ID);
-      return {...outcome,items};
-    });
-  }
-  async function activateFallback(original,change){
-    const db=await openArchive();
+  function markFallback(base){
+    // Best effort only, after the IDB transaction has completed successfully.
+    // If the browser cannot write even one character, keep the original data.
     try{
-      // The native write threw and was atomic: retain its exact original value
-      // until the new complete archive is durably committed in IndexedDB.
-      const prepared=await archiveTransaction(db,true,(value,store)=>{
-        const current=nativeArchive();
-        if(current.raw===ARCHIVE_MARK)return {alreadyActive:true};
-        if(current.raw!==original.raw)throw archiveError('ConflictError','Native archive changed');
-        const outcome=change(current.items),items=validArchive(outcome.items);
-        if(outcome.write===false)return {noWrite:true,outcome:{...outcome,items}};
-        const ticket=uid();
-        store.put({ticket,items},ARCHIVE_ID);
-        return {ticket,outcome:{...outcome,items}};
-      });
-      if(prepared.alreadyActive)return await saveFallback(db,change);
-      if(prepared.noWrite)return prepared.outcome;
-      // A second serialized transaction verifies the committed data before
-      // replacing only Pocket's original key with the one-character marker.
-      // An interrupted/failed switch leaves native data authoritative.
-      return await archiveTransaction(db,true,value=>{
-        const candidate=fallbackRecord(value);
-        if(candidate.ticket!==prepared.ticket||JSON.stringify(candidate.items)!==JSON.stringify(prepared.outcome.items))throw archiveError('ConflictError','Fallback staging changed');
-        const raw=localStorage.getItem(KEY);
-        if(raw!==original.raw)throw archiveError('ConflictError','Native archive changed before switch');
-        localStorage.setItem(KEY,ARCHIVE_MARK);
-        if(localStorage.getItem(KEY)!==ARCHIVE_MARK)throw archiveError('ConflictError','Fallback marker not recorded');
-        return {...prepared.outcome,activated:true};
-      });
-    }finally{db.close();}
+      const raw=localStorage.getItem(KEY);
+      if(raw===ARCHIVE_MARK)return;
+      if(raw!==base)return;
+      localStorage.setItem(KEY,ARCHIVE_MARK);
+    }catch{}
   }
   function load(){
     return serializeArchive(async()=>{
-      const current=nativeArchive();
-      // No IndexedDB open or migration for an ordinary valid archive.
-      const items=current.raw===ARCHIVE_MARK?await readFallback():current.items;
-      accepted(items);return true;
+      const db=await openArchive();
+      try{
+        const items=await archiveTransaction(db,false,value=>{
+          const current=nativeArchive(),active=activeArchive(value,current);
+          return active?active.items:current.items;
+        });
+        accepted(items);return true;
+      }finally{db.close();}
     }).catch(error=>{storageOK=false;storageProblem=storageMessage(error);return false;});
   }
   function commit(change){
     return serializeArchive(async()=>{
-      let current,db,result;
+      const db=await openArchive();
       try{
-        current=nativeArchive();
-        if(current.raw===ARCHIVE_MARK){
-          db=await openArchive();
-          result=await saveFallback(db,change);
-        }else{
-          // Same synchronous read/modify/write path as the existing release.
-          accepted(current.items);
-          const outcome=change(current.items),items=validArchive(outcome.items);
+        const result=await archiveTransaction(db,true,(value,store)=>{
+          const current=nativeArchive(),active=activeArchive(value,current);
+          const outcome=change(active?active.items:current.items),items=validArchive(outcome.items);
           if(outcome.write===false)return {...outcome,items};
-          const encoded=JSON.stringify(items);
+          if(active){
+            store.put({...active,items},ARCHIVE_ID);
+            return {...outcome,items,base:active.base};
+          }
           try{
             if(localStorage.getItem(KEY)!==current.raw)throw archiveError('ConflictError','Native archive changed');
-            localStorage.setItem(KEY,encoded);
-            result={...outcome,items};
+            localStorage.setItem(KEY,JSON.stringify(items));
+            return {...outcome,items};
           }catch(error){
-            if(!quotaFailure(error))throw error;
-            result=await activateFallback(current,change);
+            if(!nativeWriteFailure(error))throw error;
+            // Both fallback data and its authority metadata commit atomically.
+            store.put({ticket:uid(),items,committed:true,base:current.raw},ARCHIVE_ID);
+            return {...outcome,items,activated:true,base:current.raw};
           }
+        });
+        if(result.activated||result.base!==undefined){
+          const raw=localStorage.getItem(KEY);
+          if(raw!==ARCHIVE_MARK&&raw!==result.base)throw archiveError('ConflictError','Native archive changed after commit');
+          markFallback(result.base);
         }
         accepted(result.items);
         if(result.write!==false)announceArchive();
-        if(result.activated)toast('저장 공간 부족으로 보조 저장소를 사용해요. 기존 OOC도 함께 보존했어요.');
+        if(result.activated)toast('보조 저장소에 저장했어요. 기존 OOC도 함께 보존했어요.');
         return result;
-      }finally{db?.close();}
+      }finally{db.close();}
     }).catch(error=>{
-      // A failed write must never report success or replace the editor draft.
-      // Keep the previously displayed list; reload on the next interaction.
       storageProblem=storageMessage(error);
       notice(storageProblem+' 기존 보관함은 보호하고 있어요.');toast(storageProblem+'\n저장되지 않은 내용은 다시 저장해 주세요.');
       return null;
@@ -2242,8 +2225,7 @@ function nativeMenuOpen(){const html=document.documentElement,w=html.clientWidth
     finally{clearTimeout(timeout);updateBusy=false;paintUpdateUI();}
   }
   const RELEASE_NOTES=[
-    ['🧸 단축어 담기 오류 수정','채팅 입력창의 자동검색 결과에서도 포켓OOC에 단축어를 담을 수 있도록 수정했어요.'],
-    ['📦 보관함 백업','모든 OOC를 파일로 백업하고 복원할 수 있어요. 기존 OOC는 덮어쓰지 않고 중복은 건너뛰어요.']
+    ['📦 보관함 저장 안정화','브라우저 저장 공간이 부족하거나 저장이 제한될 때 보조 저장소를 더 안전하게 사용하도록 보강했어요. 기존 OOC는 유지해요.']
   ];
   const updateSeenKey=KEY+'.release.seen.'+VERSION;
   let releaseSeen=false,releaseOverlay=null,releaseRoom='',releaseStart=Date.now();
